@@ -403,9 +403,12 @@ class SledPullBiomech extends BiomechBase {
             const vMean = path / pullTime;
             const vPeak = Math.max(vMean, speeds.length ? Math.max(...speeds) : 0);
             const nextFwd = this.fwds.find(f => f.arm === arm && f.t > p.tEnd);
-            const sKey = arm === 'L' ? 'sL' : 'sR';
-            const reachWin = S.slice(idxAt(p.tFwd || p.tStart), Math.min(b, S.length - 1) + 1);
-            const peakS = BioMath.max(reachWin.map(s => s[sKey]));
+            // Pull amplitude: peak-to-peak wrist excursion (largest 3D distance from the start position), metres
+            let amplitude = null;
+            if (aw.length >= 2) {
+                const a0 = aw[0][arm];
+                amplitude = Math.max(...aw.map(s => Math.hypot(s[arm].rx - a0.rx, s[arm].ry - a0.ry, s[arm].rz - a0.rz)));
+            }
             const g = (k) => aw.map(s => s[arm][k]);
             const wy = g('wy'), depth = g('depth');
             const yawR = BioMath.range(win.map(s => s.yaw)), tiltR = BioMath.range(win.map(s => s.tilt));
@@ -416,12 +419,12 @@ class SledPullBiomech extends BiomechBase {
                 pullTime, resetTime: nextFwd ? (nextFwd.t - p.tEnd) / 1000 : null,
                 path, depthExc: depth.length >= 3 ? Math.max(...depth) - Math.min(...depth) : null,
                 vertExc: wy.length >= 3 ? (Math.max(...wy) - Math.min(...wy)) * vh * mpp : null,
-                reach: peakS === null ? null : peakS * 100,
+                amplitude,
                 vMean, vPeak,
                 elbowRom: BioMath.range(g('elbow')), shoRom: BioMath.range(g('sho')),
                 rotation: yawR, latLean: tiltR,
                 powerW: F ? F * vMean : null, workJ: F ? F * path : null,
-                low: { path: lowArm, depthExc: lowArm, vertExc: lowArm, reach: lowArm, vMean: lowArm, vPeak: lowArm,
+                low: { path: lowArm, depthExc: lowArm, vertExc: lowArm, amplitude: lowArm, vMean: lowArm, vPeak: lowArm,
                     elbowRom: lowArm, shoRom: lowArm, rotation: lowTr, latLean: lowTr }
             };
         });
@@ -430,14 +433,12 @@ class SledPullBiomech extends BiomechBase {
         const L = hand('L'), R = hand('R');
         const mean = (arr, k) => BioMath.mean(arr.map(p => p[k]));
         const col = (k) => pulls.map(p => p[k]);
-        const keys = ['pullTime', 'resetTime', 'path', 'depthExc', 'vertExc', 'reach', 'vMean', 'vPeak', 'elbowRom', 'shoRom', 'rotation', 'latLean', 'powerW', 'workJ'];
+        const keys = ['pullTime', 'resetTime', 'path', 'depthExc', 'vertExc', 'amplitude', 'vMean', 'vPeak', 'elbowRom', 'shoRom', 'rotation', 'latLean', 'powerW', 'workJ'];
         const session = {}, low = {};
         keys.forEach(k => {
             session[k] = BioMath.stats(col(k));
             low[k] = pulls.length > 0 && pulls.filter(p => p.low[k]).length / pulls.length > 0.5;
         });
-        const simul = this.rejects.filter(r => r.type === 'simultaneous').length;
-        const same = this.rejects.filter(r => r.type === 'sameHand').length;
         const counted = pulls.length;
         const intervals = [], LR = [], RL = [];
         for (let i = 1; i < pulls.length; i++) {
@@ -449,12 +450,13 @@ class SledPullBiomech extends BiomechBase {
         const elapsed = Math.max(1, Math.min(30, (S[S.length - 1].t - this.testStart) / 1000));
         const per10 = [0, 0, 0];
         pulls.forEach(p => { per10[Math.min(2, Math.floor(p.tRel / 10))]++; });
-        const perHand = (a) => ({ path: mean(hand(a), 'path'), vMean: mean(hand(a), 'vMean'), elbowRom: mean(hand(a), 'elbowRom'), shoRom: mean(hand(a), 'shoRom'), reach: mean(hand(a), 'reach'), count: hand(a).length });
+        const perHand = (a) => ({ path: mean(hand(a), 'path'), vMean: mean(hand(a), 'vMean'), elbowRom: mean(hand(a), 'elbowRom'), shoRom: mean(hand(a), 'shoRom'), amplitude: mean(hand(a), 'amplitude'), count: hand(a).length });
         const pl = perHand('L'), pr = perHand('R');
         session.count = { L: L.length, R: R.length };
-        session.simultaneousRejects = simul;
-        session.sameHandRejects = same;
-        session.alternationAccuracy = (counted + simul + same) ? counted / (counted + simul + same) * 100 : null;
+        // Informational only: share of consecutive pulls made by opposite hands (never gates counting)
+        let opp = 0;
+        for (let i = 1; i < pulls.length; i++) if (pulls[i].arm !== pulls[i - 1].arm) opp++;
+        session.alternationInfo = pulls.length > 1 ? opp / (pulls.length - 1) * 100 : null;
         session.cadence = counted / elapsed * 60;
         session.rhythmCv = BioMath.cvPct(intervals);
         session.timingSym = BioMath.symmetry(BioMath.mean(LR), BioMath.mean(RL));
@@ -538,10 +540,9 @@ class BiomechInsights {
         }
         if (sp && sp.session && sp.pulls.length > 0) {
             const s = sp.session, ph = s.perHand;
-            if (s.alternationAccuracy !== null) {
-                add(s.alternationAccuracy < T.alternationLowPct ? 88 : 45,
-                    `Alternation accuracy ${f0(s.alternationAccuracy)}%${s.alternationAccuracy >= T.alternationGoodPct ? ', with hands taking turns well.' : '.'}`);
-            }
+            add(44, `Left hand made ${s.count.L} pulls and right hand ${s.count.R}.`);
+            if (s.alternationInfo !== null)
+                add(30, `Hand alternation (info) was ${f0(s.alternationInfo)}%: the share of consecutive pulls made by opposite hands.`);
             if (ph.L.path !== null && ph.R.path !== null && s.sym.path !== null && s.sym.path >= T.pathDiffPct) {
                 const shorter = ph.L.path < ph.R.path ? 'Left' : 'Right';
                 const pct = Math.abs(ph.L.path - ph.R.path) / Math.max(ph.L.path, ph.R.path) * 100;
@@ -642,13 +643,12 @@ class BiomechView {
         const sy = s.sym;
         return [
             T('Pulls L / R', `${s.count.L} / ${s.count.R}`, `total ${s.count.L + s.count.R}`),
-            T('Alternation accuracy', `${F(s.alternationAccuracy, 0)}${s.alternationAccuracy === null ? '' : U('%')}`),
-            T('Rejected pulls', `${s.simultaneousRejects} / ${s.sameHandRejects}`, 'together / same hand'),
+            T('Hand alternation (info)', `${F(s.alternationInfo, 0)}${s.alternationInfo === null ? '' : U('%')}`, 'does not affect counting'),
             T('Mean pull velocity', `${V(s.vMean.mean, 2, lo.vMean)}${U('m/s')}`, `peak ${F(s.vPeak.mean, 2)} m/s`),
             T('Hand path', `${V(s.path.mean, 2, lo.path)}${U('m')}`, `depth ${F(s.depthExc.mean, 2)} m · vertical ${F(s.vertExc.mean, 2)} m`),
             T('Elbow ROM L / R', `${V(ph.L.elbowRom, 0, lo.elbowRom)} / ${V(ph.R.elbowRom, 0, lo.elbowRom)}${U('°')}`),
             T('Shoulder ROM L / R', `${V(ph.L.shoRom, 0, lo.shoRom)} / ${V(ph.R.shoRom, 0, lo.shoRom)}${U('°')}`),
-            T('Reach vs calibration', `${V(s.reach.mean, 0, lo.reach)}${U('%')}`),
+            T('Pull amplitude', `${V(s.amplitude.mean, 2, lo.amplitude)}${U('m')}`, 'peak-to-peak wrist travel'),
             T('Trunk rotation', `${V(s.rotation.mean, 0, lo.rotation)}${U('°')}`, `lateral lean ${F(s.latLean.mean, 0)}°`),
             T('Cadence', `${F(s.cadence, 0)}${U('pulls/min')}`, `rhythm CV ${F(s.rhythmCv, 0)}${s.rhythmCv === null ? '' : '%'}`),
             T('L/R symmetry', `${F(sy.count, 0)}${sy.count === null ? '' : U('%')}`, `path ${F(sy.path, 0)}% · vel ${F(sy.vMean, 0)}%`),
@@ -673,9 +673,9 @@ class BiomechView {
         const F = BiomechView.f, V = BiomechView.v, showP = !!CONFIG.sledPull.virtualResistanceN;
         const rows = sum.pulls.map(p => {
             const L = p.low;
-            return `<tr><td>${p.idx}</td><td class="hand-${p.arm}">${p.arm}</td><td>${F(p.pullTime, 2)}</td><td>${F(p.resetTime, 2)}</td><td>${V(p.path, 2, L.path)}</td><td>${V(p.depthExc, 2, L.depthExc)}</td><td>${V(p.vertExc, 2, L.vertExc)}</td><td>${V(p.reach, 0, L.reach)}</td><td>${V(p.vMean, 2, L.vMean)}</td><td>${V(p.vPeak, 2, L.vPeak)}</td><td>${V(p.elbowRom, 0, L.elbowRom)}</td><td>${V(p.shoRom, 0, L.shoRom)}</td><td>${V(p.rotation, 0, L.rotation)}</td><td>${V(p.latLean, 0, L.latLean)}</td>${showP ? `<td>${F(p.powerW, 0)}</td><td>${F(p.workJ, 1)}</td>` : ''}</tr>`;
+            return `<tr><td>${p.idx}</td><td class="hand-${p.arm}">${p.arm}</td><td>${F(p.pullTime, 2)}</td><td>${F(p.resetTime, 2)}</td><td>${V(p.path, 2, L.path)}</td><td>${V(p.depthExc, 2, L.depthExc)}</td><td>${V(p.vertExc, 2, L.vertExc)}</td><td>${V(p.amplitude, 2, L.amplitude)}</td><td>${V(p.vMean, 2, L.vMean)}</td><td>${V(p.vPeak, 2, L.vPeak)}</td><td>${V(p.elbowRom, 0, L.elbowRom)}</td><td>${V(p.shoRom, 0, L.shoRom)}</td><td>${V(p.rotation, 0, L.rotation)}</td><td>${V(p.latLean, 0, L.latLean)}</td>${showP ? `<td>${F(p.powerW, 0)}</td><td>${F(p.workJ, 1)}</td>` : ''}</tr>`;
         }).join('');
-        return `<table class="bio-table"><thead><tr><th>#</th><th>Hand</th><th>Pull s</th><th>Reset s</th><th>Path m</th><th>Depth m</th><th>Vert m</th><th>Reach %</th><th>v̄ m/s</th><th>v pk</th><th>Elbow°</th><th>Shoulder°</th><th>Rot°</th><th>Lat°</th>${showP ? '<th>P W</th><th>Work J</th>' : ''}</tr></thead><tbody>${rows}</tbody></table>`;
+        return `<table class="bio-table"><thead><tr><th>#</th><th>Hand</th><th>Pull s</th><th>Reset s</th><th>Path m</th><th>Depth m</th><th>Vert m</th><th>Ampl. m</th><th>v̄ m/s</th><th>v pk</th><th>Elbow°</th><th>Shoulder°</th><th>Rot°</th><th>Lat°</th>${showP ? '<th>P W</th><th>Work J</th>' : ''}</tr></thead><tbody>${rows}</tbody></table>`;
     }
 
     static glossary() {
@@ -683,7 +683,7 @@ class BiomechView {
             ['Head height', 'Nose y in the image (eyes/ears or shoulders if the nose is hidden), One-Euro filtered. Wall Balls reps are counted when it goes from your calibrated seated height to your calibrated standing height.'],
             ['Rise completeness', 'How close your head got to your calibrated standing height (100% = calibrated standing height).'],
             ['Sit depth', 'How low your head returned relative to your calibrated seated height (100% = seated height).'],
-            ['Δh (hip rise)', 'Vertical range of the hip midpoint during the rise, in metres. Scale (m per pixel) comes from your measured shoulder and hip width during calibration.'],
+            ['Δh (hip rise)', 'Vertical range of the hip midpoint during the rise, in metres. Scale (m per pixel) comes from your measured shoulder and hip width at the start.'],
             ['Rise velocity', 'Mean = Δh / rise time. Peak = fastest upward hip speed (central difference over real frame times).'],
             ['Rise power', 'Estimated 0.9 × body mass × g × Δh / rise time (W, or W/kg without body weight). The 0.9 excludes shank and foot mass; the hip is used as a centre-of-mass proxy.'],
             ['Equation estimate', 'Sit-to-stand power equation adapted to the 30 s test (Alcazar et al., 2018): 0.9 × mass × g × (0.5 × height − chair height) / ((30 / reps) × 0.5). Needs body weight and height.'],
@@ -694,9 +694,9 @@ class BiomechView {
             ['Weight shift / sway', 'Weight shift: sideways drift of the hip midpoint versus the ankles during the rise. Sway: sideways range of the hip midpoint while standing.'],
             ['Smoothness', 'Number of upward-velocity peaks in a rise. 1 = one smooth push, more than 2 = hesitant.'],
             ['Fatigue index', '(mean of first 3 reps − mean of last 3 reps) / first 3 × 100. Needs at least 6 reps.'],
-            ['Hand position signal s', 'Sled Pull: 1 = hand forward, 0 = hand back. A weighted blend of wrist height, wrist depth towards the camera and apparent hand size, each scaled to your calibration.'],
-            ['Counted pull', 'A hand going forward then back, taking turns with the other hand. Pulls with both hands together, or the same hand twice in a row, are rejected.'],
-            ['Alternation accuracy', 'Counted pulls / (counted + same-hand rejects + simultaneous rejects) × 100.'],
+            ['Hand motion signal', 'Sled Pull: no calibration pose is needed. For each hand, four cues (upper-arm length, wrist depth, hand size, wrist drop) are rescaled over the last 2.5 s and blended into one 0 to 1 signal: 1 = pulled back, 0 = forward.'],
+            ['Counted pull', 'Every time a hand moves back toward the body and then forward again, whatever the range of motion. Left and right hands each count, and both hands together count twice.'],
+            ['Hand alternation (info)', 'Share of consecutive pulls made by opposite hands. Informational only: it never affects counting.'],
             ['Hand path / excursions', '3D wrist path length relative to the shoulder during a pull; depth = forward range; vertical = height range.'],
             ['Pull velocity', 'Path / pull time (mean) and fastest wrist speed relative to the shoulder (peak). With no real load, velocity is the power proxy.'],
             ['Elbow / shoulder ROM', '3D elbow angle range, and range of the angle at the shoulder between the trunk and the upper arm, during a pull.'],
@@ -817,7 +817,7 @@ class BiomechView {
         const padL = 8, padR = 8, padT = 16, padB = 20, W = cw - padL - padR, H = ch - padT - padB;
         const tMax = Math.max(30, tr.t[tr.t.length - 1]);
         const X = (t) => padL + t / tMax * W, Y = (s) => padT + (1 - Math.min(1.1, Math.max(0, s)) / 1.1) * H;
-        [[CONFIG.sledPull.forwardThresh, 'rgba(76,223,124,0.6)'], [CONFIG.sledPull.backThresh, 'rgba(255,255,255,0.35)']].forEach(([v, c]) => {
+        [[1 - CONFIG.sledPull.forwardThresh, 'rgba(76,223,124,0.6)'], [1 - CONFIG.sledPull.backThresh, 'rgba(255,255,255,0.35)']].forEach(([v, c]) => {
             ctx.strokeStyle = c; ctx.lineWidth = 1; ctx.setLineDash([4, 4]);
             ctx.beginPath(); ctx.moveTo(padL, Y(v)); ctx.lineTo(padL + W, Y(v)); ctx.stroke(); ctx.setLineDash([]);
         });

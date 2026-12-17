@@ -116,6 +116,11 @@ class PoseEngine {
         this._rafId = null;
         this._resizeObserver = null;
         this._onResize = () => { this.syncCanvas(); this._redraw(); };
+        this._orientHandler = () => this._onOrient();
+        this.allowReopen = false;      // set by the app only while positioning
+        this.streamInfo = null;        // { w, h, portrait, attempt, fallback }
+        this._lastBase = null;
+        this._lastPortrait = true;
 
         // Wide camera
         this.wide = { type: null, deviceId: null, zoomMin: null, zoomBase: null };
@@ -192,15 +197,75 @@ class PoseEngine {
         const stream = await navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: false });
         this.videoElement.srcObject = stream;
         await new Promise(resolve => {
-            const done = () => resolve();
-            if (this.videoElement.readyState >= 1) { done(); return; }
-            this.videoElement.onloadedmetadata = done;
+            const v = this.videoElement;
+            const timer = setTimeout(resolve, 3000); // never hang on metadata
+            const done = () => { clearTimeout(timer); resolve(); };
+            if (v.readyState >= 1 && v.videoWidth) { done(); return; }
+            v.onloadedmetadata = done;
         });
         try { await this.videoElement.play(); } catch (e) { /* autoplay policies; muted+playsinline normally OK */ }
         const track = stream.getVideoTracks()[0];
         const settings = track && track.getSettings ? track.getSettings() : {};
         this.currentDeviceId = settings.deviceId || null;
         return track;
+    }
+
+    /**
+     * Negotiate the best stream for the screen orientation.
+     * base: { facingMode:'environment' } or { deviceId:{exact} }.
+     * Tries portrait (or landscape) constraint sets in order, accepts the first stream whose
+     * orientation matches the screen, otherwise falls back to the tallest picture seen.
+     */
+    async _openBestStream(base) {
+        this._lastBase = base;
+        const portrait = window.innerHeight >= window.innerWidth;
+        const P = [
+            { width: { ideal: 720 }, height: { ideal: 1280 }, aspectRatio: { ideal: 9 / 16 } },
+            { aspectRatio: { exact: 9 / 16 } },
+            { width: { ideal: 1080 }, height: { ideal: 1920 } },
+            { width: { ideal: 1280 }, height: { ideal: 720 } }, // some Android builds read w/h in sensor orientation
+            { width: { ideal: 1440 }, height: { ideal: 1920 }, aspectRatio: { ideal: 3 / 4 } },
+            { width: { ideal: 1920 }, height: { ideal: 1440 }, aspectRatio: { ideal: 4 / 3 } } // last resort: 4:3 is taller than 16:9
+        ];
+        const Lnd = [{ width: { ideal: 1280 }, height: { ideal: 720 } }, { width: { ideal: 1920 }, height: { ideal: 1440 } }];
+        const sets = portrait ? P : Lnd;
+        const t0 = performance.now();
+        let best = null, bestRatio = -1, lastErr = null;
+        for (let i = 0; i < sets.length; i++) {
+            if (performance.now() - t0 > 5000) break;
+            try {
+                const track = await this._openStream({ ...base, ...sets[i] });
+                const w = this.videoElement.videoWidth, h = this.videoElement.videoHeight;
+                if (!w || !h) continue;
+                const ok = portrait ? h > w : w >= h;
+                if (ok) {
+                    this.streamInfo = { w, h, portrait: h > w, attempt: i + 1, fallback: false };
+                    return track;
+                }
+                if (h / w > bestRatio) { bestRatio = h / w; best = i; }
+            } catch (e) { lastErr = e; /* OverconstrainedError / NotReadableError: try the next set */ }
+        }
+        if (best === null) throw lastErr || new Error('Camera unavailable');
+        const track = await this._openStream({ ...base, ...sets[best] });
+        const w = this.videoElement.videoWidth, h = this.videoElement.videoHeight;
+        this.streamInfo = { w, h, portrait: h > w, attempt: best + 1, fallback: true };
+        return track;
+    }
+
+    _onOrient() {
+        const p = window.innerHeight >= window.innerWidth;
+        if (p === this._lastPortrait) return;
+        this._lastPortrait = p;
+        if (!this.allowReopen || !this._lastBase) return; // only while positioning, never in CALIB / TEST
+        clearTimeout(this._orTimer);
+        this._orTimer = setTimeout(async () => {
+            if (!this.allowReopen || !this.isRunning) return;
+            try {
+                await this._openBestStream(this._lastBase);
+                this.smoothImg.reset(); this.smoothWorld.reset();
+                this.syncCanvas();
+            } catch (e) { console.warn('Stream re-open failed', e); }
+        }, 500);
     }
 
     _baseConstraints() {
@@ -213,12 +278,15 @@ class PoseEngine {
         this.canvasCtx = canvasElement.getContext('2d');
         this.wideOn = false;
 
-        const track = await this._openStream({ facingMode: 'environment', ...this._baseConstraints() });
+        this._lastPortrait = window.innerHeight >= window.innerWidth;
+        const track = await this._openBestStream({ facingMode: 'environment' });
         this.setFitMode(this.fitMode);
         await this._detectWideOption(track);
 
         window.addEventListener('resize', this._onResize);
         window.addEventListener('orientationchange', this._onResize);
+        window.addEventListener('resize', this._orientHandler);
+        window.addEventListener('orientationchange', this._orientHandler);
         if (window.ResizeObserver) {
             this._resizeObserver = new ResizeObserver(this._onResize);
             this._resizeObserver.observe(this.canvasElement.parentElement);
@@ -265,9 +333,9 @@ class PoseEngine {
         this.smoothImg.reset(); this.smoothWorld.reset();
         if (this.wide.type === 'device') {
             const vc = target
-                ? { deviceId: { exact: this.wide.deviceId }, ...this._baseConstraints() }
-                : { facingMode: 'environment', ...this._baseConstraints() };
-            await this._openStream(vc);
+                ? { deviceId: { exact: this.wide.deviceId } }
+                : { facingMode: 'environment' };
+            await this._openBestStream(vc);
         } else {
             const track = this.videoElement.srcObject.getVideoTracks()[0];
             await track.applyConstraints({ advanced: [{ zoom: target ? this.wide.zoomMin : this.wide.zoomBase }] });
@@ -286,6 +354,10 @@ class PoseEngine {
         this._vfcId = null; this._rafId = null;
         window.removeEventListener('resize', this._onResize);
         window.removeEventListener('orientationchange', this._onResize);
+        window.removeEventListener('resize', this._orientHandler);
+        window.removeEventListener('orientationchange', this._orientHandler);
+        clearTimeout(this._orTimer);
+        this.allowReopen = false;
         if (this._resizeObserver) { this._resizeObserver.disconnect(); this._resizeObserver = null; }
         if (this.videoElement) {
             this.videoElement.removeEventListener('loadedmetadata', this._onResize);
@@ -615,7 +687,8 @@ class PositionChecker {
 
     getBox() { return this.cfg[this.key].box; }
 
-    evaluate(lm, t) {
+    /** opts.landscapeTip: true when the camera only provides a landscape picture on a portrait screen. */
+    evaluate(lm, t, opts = {}) {
         const c = this.cfg[this.key];
         const minVis = this.cfg.minVisibility;
         const isWB = this.key === 'wallBalls';
@@ -628,11 +701,15 @@ class PositionChecker {
             add('person', 'Person detected', true, true, '');
             const vis = (i) => lm[i] && lm[i].visibility > minVis;
             const nose = lm[0];
-            const req = isWB ? [0, 11, 12, 23, 24, 25, 26] : [0, 11, 12, 13, 14, 15, 16, 23, 24];
+            // Sled Pull: both shoulders, elbows and wrists (hips optional)
+            const req = isWB ? [0, 11, 12, 23, 24, 25, 26] : [11, 12, 13, 14, 15, 16];
             add('landmarks', 'Key body parts visible', req.every(vis), true,
-                isWB ? 'Show head, shoulders, hips and knees' : 'Show head, shoulders, elbows, wrists and hips');
+                isWB ? 'Show head, shoulders, hips and knees' : 'Show shoulders, elbows and hands');
 
-            const hipMid = { x: (lm[23].x + lm[24].x) / 2, y: (lm[23].y + lm[24].y) / 2 };
+            const hipsVis = vis(23) && vis(24);
+            const hipMid = hipsVis
+                ? { x: (lm[23].x + lm[24].x) / 2, y: (lm[23].y + lm[24].y) / 2 }
+                : { x: (lm[11].x + lm[12].x) / 2, y: (lm[11].y + lm[12].y) / 2 + 0.2 };
             const shMid = { x: (lm[11].x + lm[12].x) / 2, y: (lm[11].y + lm[12].y) / 2 };
 
             // Body size
@@ -660,6 +737,12 @@ class PositionChecker {
             const torsoPx = PoseUtils.distancePx(shMid, hipMid) || 1;
             const shoulderPx = PoseUtils.distancePx(lm[11], lm[12]) || 0;
             add('facing', 'Facing the camera', shoulderPx / torsoPx >= c.facingMin, false, 'Turn to face the camera');
+
+            // Portrait picture (warn only)
+            if (opts.landscapeTip) {
+                add('stream', 'Portrait picture', false, false,
+                    'Your camera only provides a landscape picture — step back a little, tap WIDE, or turn the phone sideways.');
+            }
 
             // Lighting (warn only)
             const meanVis = req.reduce((s, i) => s + (lm[i].visibility || 0), 0) / req.length;

@@ -594,3 +594,13 @@ p { font-size: 1.05rem; color: var(--silver); }
     details > summary { display: none; }
     .bio-details .glossary, .bio-details .bio-table-wrap, .bio-details .results-metrics { display: block; }
 }
+
+/* ===================================================================
+   v1.3 additions: 3-step Wall Balls calibration card, counter flash
+   =================================================================== */
+.calib-step { font-family: var(--font-head); font-size: 0.8rem; letter-spacing: 0.3em; color: var(--cyan); margin-bottom: 6px; text-shadow: 0 0 10px rgba(0, 229, 255, 0.7); }
+.calib-text { font-family: var(--font-head); font-size: 1.35rem; font-weight: 700; letter-spacing: 0.04em; color: var(--white); line-height: 1.25; }
+.calib-count { font-family: var(--font-head); font-size: 4.5rem; font-weight: 900; color: var(--green); line-height: 1.1; margin-top: 6px; text-shadow: 0 0 28px rgba(76, 223, 124, 0.8); }
+.overlay-status:has(.calib-step) { padding: 20px 26px; min-width: min(80vw, 340px); }
+.lr-counts b { display: inline-block; transition: transform 0.15s ease, color 0.15s ease; }
+.lr-counts b.flash { color: var(--green); transform: scale(1.5); text-shadow: 0 0 14px var(--green); }

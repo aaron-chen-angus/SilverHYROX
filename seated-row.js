@@ -1,26 +1,32 @@
 /**
- * Silver HYROX Home Challenge - Station 2: 30s SLED PULL (front-facing, v1.2)
+ * Silver HYROX Home Challenge - Station 2: 30s SLED PULL (front-facing, v1.3)
  *
  * REPURPOSED: this file keeps its name, class name (SeatedRowStation) and the
  * app-state key `seatedRow` so the data contract is unchanged. It now holds Sled Pull.
  * Config comes from CONFIG.sledPull.
  *
- * SETUP: same phone position as Station 1 - upright, in front, participant faces the camera.
+ * RULE: every pull by the LEFT hand = 1 rep, every pull by the RIGHT hand = 1 rep.
+ * A pull = the hand moving back toward the body and then forward again, whatever the range of motion.
+ * No alternation rule, no simultaneity rejection, no pose calibration.
  *
- * MOVEMENT: hand-over-hand rope pull. Each hand reaches FORWARD (towards the camera, chest
- * height) and pulls BACK (to the hip/waist). One pull = one hand FORWARD -> BACK. A hand must
- * reset FORWARD before it can count again. Hands must ALTERNATE; both hands together do not count.
+ * SETUP: phone upright in front of the participant, who faces the camera with both arms visible.
+ * A 1-second "arms check" replaces calibration (it only records scale for the biomechanics report).
  *
- * Per-hand position signal s (1 = forward, 0 = back) is a weighted fusion of:
- *   heightCue (wrist height between hip and calibrated forward wrist height),
- *   depthCue  (world-z depth of the wrist in front of the shoulder),
- *   sizeCue   (apparent hand size: closer to the camera = bigger).
- * Cues whose landmarks are not visible are dropped and the weights renormalised.
+ * MOTION SIGNAL (self-normalising per hand, no calibration). Larger raw cue = more pulled back:
+ *   c1 upper-arm length  dist(shoulder, elbow) / SW      (foreshortened when pointing at the camera)
+ *   c2 wrist depth       -(shoulder.z - wrist.z) world   (wrist moves away from the camera)
+ *   c3 hand size         -(handSize / SW)                (hand looks smaller when further away)
+ *   c4 wrist drop        (wrist.y - shoulder.y) / SW     (hand drops toward the hip)
+ * Each cue is rescaled to 0..1 over a rolling window; p = weighted mean of the cues that moved enough.
+ *
+ * COUNTER (hysteresis): ARMED --(p >= backThresh, with visible movement)--> COUNT, BACK
+ *                       BACK  --(p <= forwardThresh)--> ARMED
  */
 
 class SeatedRowStation {
     constructor() {
         this.bio = new SledPullBiomech();
+        this.logEnabled = false;
         this.reset();
     }
 
@@ -34,30 +40,25 @@ class SeatedRowStation {
     reset() {
         this.isCalibrating = false;
         this.calibrationComplete = false;
-        this.calibFailed = false;
+        this.calibFailed = false;      // never set in v1.3 (arms check always proceeds)
         this.calibMsg = '';
+        this.calibWarning = false;
         this.calibPhase = 'IDLE';
         this._cb = null;
         this._prog = 0;
-
-        this.refs = { L: null, R: null };   // adaptive references
-        this.refs0 = { L: null, R: null };  // calibrated references
+        this.SW = null;                // shoulder width px (median, arms check)
         this.torso3D = 0.5;
+        this.lastLm = null;
 
         const oe = CONFIG.tracking.oneEuro;
         this.filters = { L: new OneEuroFilter(oe.minCutoff, oe.beta, oe.dCutoff), R: new OneEuroFilter(oe.minCutoff, oe.beta, oe.dCutoff) };
         this.hands = { L: this._newHand(), R: this._newHand() };
-        this.pending = null;
 
         this.repCount = 0;
         this.armCounts = { L: 0, R: 0 };
-        this.simultaneousRejects = 0;
-        this.sameHandRejects = 0;
         this.repTimes = [];
         this.reachDistances = [];
         this.currentRepStartTime = null;
-        this.lastCountedArm = null;
-        this.cues = { L: null, R: null };
 
         this.testStartTime = null;
         this.testElapsed = 0;
@@ -65,114 +66,96 @@ class SeatedRowStation {
         this.testDuration = CONFIG.sledPull.durationSeconds * 1000;
 
         this.debugData = {};
+        this.frameLog = [];
+        this._lastLogT = 0;
         this.bio.reset();
     }
 
     _newHand() {
         return {
-            state: 'UNKNOWN', pend: null, pendT: 0, s: 0, valid: false, lastCountT: -Infinity,
-            fwdEnterT: null, leaveT: null,
-            peak: { wristY: 1, depth: 0, size: 0 },
-            cues: { h: null, d: null, z: null }
+            state: 'ARMED', p: 0, idle: true, pendT: null, backPendT: null, lastCountT: -Infinity,
+            armedSince: null, lastLowT: null, flashUntil: 0, count: 0,
+            win: { upperArm: [], depth: [], size: [], drop: [], wrist: [], depthF: [] },
+            raw: [null, null, null, null], n: [null, null, null, null]
         };
     }
 
-    // ------------------------------------------------------------ calibration
+    // ------------------------------------------------------------ arms check (replaces calibration)
     startCalibration() {
         this.isCalibrating = true;
         this.calibrationComplete = false;
-        this.calibFailed = false;
-        this.calibMsg = '';
-        this.calibPhase = 'WAIT';
+        this.calibWarning = false;
+        this.calibPhase = 'CHECK';
         this._prog = 0;
-        this._cb = {
-            t0: null, visSince: null, recStart: null,
-            L: { y: [], depth: [], size: [], arm: [] }, R: { y: [], depth: [], size: [], arm: [] },
-            torso: []
-        };
+        this._cb = { t0: null, log: [], sw: [], torso: [] };
+        this.frameLog = [];
         this.bio.reset();
     }
 
     retryCalibration() { this.startCalibration(); }
 
+    getCalibStep() { return 0; }
+    getCalibCount() { return null; }
     getCalibPrompt() {
-        if (this.calibFailed) return this.calibMsg;
-        return 'Reach both arms forward at chest height, palms facing the camera. Hold…';
+        return 'Sit facing the camera — show both arms (shoulders, elbows, hands)' +
+            (this.calibWarning ? '\nSome joints not clearly visible — counting may be less accurate' : '');
     }
-
     getCalibProgress() { return this._prog; }
 
-    _fail(msg) { this.calibFailed = true; this.calibMsg = msg; this.isCalibrating = false; return false; }
-
-    _handSize(lm, d) {
-        const w = lm[d.w], i = lm[d.i], p = lm[d.p];
-        if (!w || !i || !p || i.visibility < 0.4 || p.visibility < 0.4) return null;
-        return PoseUtils.distancePx(w, i) + PoseUtils.distancePx(w, p);
-    }
-
-    /** Returns true when calibration is complete. */
+    /** Returns true when the arms check is done. */
     processCalibrationFrame(lm, world, t) {
         if (!this.isCalibrating) return false;
-        const cfg = CONFIG.sledPull, cb = this._cb, A = SeatedRowStation.ARM;
+        const cfg = CONFIG.sledPull, cb = this._cb;
         if (cb.t0 === null) cb.t0 = t;
-        if (this.calibPhase === 'WAIT' && t - cb.t0 > cfg.calibTimeoutMs) {
-            return this._fail('Show BOTH hands to the camera');
-        }
-        if (!lm) { cb.visSince = null; return false; }
-
-        const bothVis = lm[15].visibility > 0.5 && lm[16].visibility > 0.5 && lm[11].visibility > 0.5 && lm[12].visibility > 0.5;
-
-        if (this.calibPhase === 'WAIT') {
-            if (bothVis) {
-                if (cb.visSince === null) cb.visSince = t;
-                this._prog = Math.min(1, (t - cb.visSince) / 500) * 0.3;
-                if (t - cb.visSince >= 500) { this.calibPhase = 'RECORD'; cb.recStart = t; }
-            } else {
-                cb.visSince = null;
-                this._prog = 0;
-            }
-            return false;
-        }
-
-        // RECORD
-        if (bothVis) {
-            for (const k of ['L', 'R']) {
-                const d = A[k];
-                cb[k].y.push(lm[d.w].y);
-                if (world) {
-                    cb[k].depth.push(world[d.s].z - world[d.w].z);
-                    cb[k].arm.push(PoseUtils.distance3D(world[d.s], world[d.e]) + PoseUtils.distance3D(world[d.e], world[d.w]));
-                }
-                const sz = this._handSize(lm, d);
-                if (sz !== null) cb[k].size.push(sz);
-            }
+        this.lastLm = lm;
+        const ok = !!lm && [11, 12, 13, 14, 15, 16].every(i => lm[i].visibility >= 0.5);
+        cb.log.push({ t, ok });
+        if (lm) {
+            const sw = PoseUtils.distancePx(lm[11], lm[12]);
+            if (sw > 20) cb.sw.push(sw);
             if (world) {
-                const sm = { x: (world[11].x + world[12].x) / 2, y: (world[11].y + world[12].y) / 2, z: (world[11].z + world[12].z) / 2 };
-                const hm = { x: (world[23].x + world[24].x) / 2, y: (world[23].y + world[24].y) / 2, z: (world[23].z + world[24].z) / 2 };
-                cb.torso.push(PoseUtils.distance3D(sm, hm));
+                this.bio.addCalibrationFrame(lm, world);
+                const sm = bioMid(world[11], world[12]), hm = bioMid(world[23], world[24]);
+                const tl = PoseUtils.distance3D(sm, hm);
+                if (tl > 0.15) cb.torso.push(tl);
             }
-            this.bio.addCalibrationFrame(lm, world);
         }
-        this._prog = 0.3 + 0.7 * Math.min(1, (t - cb.recStart) / cfg.calibHoldMs);
-        if (t - cb.recStart >= cfg.calibHoldMs && cb.L.y.length >= 8 && cb.R.y.length >= 8) {
-            for (const k of ['L', 'R']) {
-                this.refs0[k] = {
-                    wristY: BioMath.median(cb[k].y),
-                    depth: cb[k].depth.length ? BioMath.median(cb[k].depth) : 0,
-                    size: cb[k].size.length >= 5 ? BioMath.median(cb[k].size) : null,
-                    arm: cb[k].arm.length ? BioMath.median(cb[k].arm) : null
-                };
-                this.refs[k] = { ...this.refs0[k] };
-            }
-            if (cb.torso.length) this.torso3D = BioMath.median(cb.torso);
-            this.bio.finalizeCalibration();
-            this.isCalibrating = false;
-            this.calibrationComplete = true;
-            this.calibPhase = 'DONE';
-            this._prog = 1;
-            return true;
-        }
+        const win = cb.log.filter(f => f.t >= t - cfg.armsCheckMs);
+        const frac = win.length ? win.filter(f => f.ok).length / win.length : 0;
+        const el = t - cb.t0;
+        this._prog = Math.min(1, el / cfg.armsCheckMs) * Math.min(1, frac / cfg.armsCheckPass);
+        if (el >= cfg.armsCheckMs && frac >= cfg.armsCheckPass) return this._finishCheck(false);
+        if (el >= cfg.armsCheckMaxMs) return this._finishCheck(true);
         return false;
+    }
+
+    _finishCheck(warn) {
+        const cb = this._cb;
+        this.calibWarning = warn;
+        this.SW = BioMath.median(cb.sw) || (0.25 * PoseUtils.vw);
+        if (cb.torso.length) this.torso3D = BioMath.median(cb.torso);
+        this.bio.finalizeCalibration();
+        this.isCalibrating = false;
+        this.calibrationComplete = true;
+        this.calibPhase = 'DONE';
+        this._prog = 1;
+        return true;
+    }
+
+    /** Green ticks on each detected joint during the arms check. */
+    drawCalibOverlay(ctx, engine) {
+        const lm = this.lastLm;
+        if (!lm) return;
+        ctx.save();
+        ctx.lineWidth = 3;
+        for (const i of [11, 12, 13, 14, 15, 16]) {
+            if (lm[i].visibility < 0.5) continue;
+            const p = engine.toScreen(lm[i]);
+            ctx.strokeStyle = '#4cdf7c'; ctx.shadowColor = '#4cdf7c'; ctx.shadowBlur = 10;
+            ctx.beginPath(); ctx.arc(p.x, p.y, 15, 0, 2 * Math.PI); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(p.x - 6, p.y); ctx.lineTo(p.x - 1, p.y + 5); ctx.lineTo(p.x + 7, p.y - 6); ctx.stroke();
+        }
+        ctx.restore();
     }
 
     // ------------------------------------------------------------ test
@@ -181,12 +164,8 @@ class SeatedRowStation {
         this.testRunning = true;
         this.repCount = 0;
         this.armCounts = { L: 0, R: 0 };
-        this.simultaneousRejects = 0;
-        this.sameHandRejects = 0;
         this.repTimes = [];
         this.reachDistances = [];
-        this.lastCountedArm = null;
-        this.pending = null;
         this.currentRepStartTime = this.testStartTime;
         this.hands = { L: this._newHand(), R: this._newHand() };
         const oe = CONFIG.tracking.oneEuro;
@@ -199,33 +178,30 @@ class SeatedRowStation {
         this.testElapsed = performance.now() - this.testStartTime;
     }
 
-    /** Fused position signal for one hand. Returns null if no cue is usable. */
-    _signal(key, lm, world, now) {
-        const cfg = CONFIG.sledPull, W = cfg.cueWeights, d = SeatedRowStation.ARM[key], ref = this.refs[key];
-        const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-        const sh = lm[d.s], wr = lm[d.w], hp = lm[d.h];
-        let sum = 0, wsum = 0;
-        const cues = { h: null, d: null, z: null };
-        let depthRaw = null, sizeRaw = null;
+    _handSize(lm, d) {
+        const w = lm[d.w], i = lm[d.i], p = lm[d.p];
+        if (!w || !i || !p || i.visibility < CONFIG.sledPull.cueMinVis || p.visibility < CONFIG.sledPull.cueMinVis) return null;
+        return PoseUtils.distancePx(w, i) + PoseUtils.distancePx(w, p);
+    }
 
-        if (wr.visibility >= 0.4 && hp.visibility >= 0.4) {
-            const den = hp.y - ref.wristY;
-            if (den > 0.02) { cues.h = clamp((hp.y - wr.y) / den, 0, 1.2); sum += W.height * cues.h; wsum += W.height; }
+    /** Raw cues [upperArm, depth, size, drop] (larger = more pulled back) plus wrist px and forward depth. */
+    _rawCues(key, lm, world) {
+        const d = SeatedRowStation.ARM[key], minV = CONFIG.sledPull.cueMinVis, SW = this.SW;
+        const sh = lm[d.s], el = lm[d.e], wr = lm[d.w];
+        const out = { c: [null, null, null, null], wrist: null, depthF: null };
+        if (sh.visibility >= minV && el.visibility >= minV) out.c[0] = PoseUtils.distancePx(sh, el) / SW;
+        if (world && sh.visibility >= minV && wr.visibility >= minV) {
+            const fwd = world[d.s].z - world[d.w].z; // positive = hand towards the camera
+            out.c[1] = -fwd;
+            out.depthF = fwd;
         }
-        if (world && wr.visibility >= 0.4 && sh.visibility >= 0.4) {
-            depthRaw = world[d.s].z - world[d.w].z;
-            if (ref.depth >= 0.05) { cues.d = clamp(depthRaw / ref.depth, 0, 1.2); sum += W.depth * cues.d; wsum += W.depth; }
+        const size = (wr.visibility >= minV) ? this._handSize(lm, d) : null;
+        if (size !== null) out.c[2] = -(size / SW);
+        if (sh.visibility >= minV && wr.visibility >= minV) {
+            out.c[3] = (wr.y - sh.y) * PoseUtils.vh / SW;
+            out.wrist = { x: wr.x * PoseUtils.vw, y: wr.y * PoseUtils.vh };
         }
-        sizeRaw = this._handSize(lm, d);
-        if (sizeRaw !== null && ref.size) {
-            const r = cfg.sizeBackRatio;
-            cues.z = clamp((sizeRaw / ref.size - r) / (1 - r), 0, 1.2);
-            sum += W.size * cues.z; wsum += W.size;
-        }
-        if (!wsum) return null;
-        const raw = sum / wsum;
-        const s = this.filters[key].filter(raw * 100, now) / 100;
-        return { s: Math.max(0, Math.min(1.2, s)), cues, depthRaw, sizeRaw, wristY: wr.y };
+        return out;
     }
 
     processFrame(lm, world, t) {
@@ -233,142 +209,140 @@ class SeatedRowStation {
         const now = performance.now();
         this.testElapsed = now - this.testStartTime;
         if (this.testElapsed >= this.testDuration) { this.stopTest(); return; }
+        this.lastLm = lm;
 
-        const sig = { L: this._signal('L', lm, world, now), R: this._signal('R', lm, world, now) };
+        for (const k of ['L', 'R']) this._updateHand(k, lm, world, now);
+        const L = this.hands.L, R = this.hands.R;
+        this.bio.sample(now, lm, world, { sL: L.idle && !L.everActive ? null : 1 - L.p, sR: R.idle && !R.everActive ? null : 1 - R.p });
+
+        const f = (h) => `${h.state[0]} p=${h.p.toFixed(2)}${h.idle ? ' idle' : ''} n=[${h.n.map(v => v === null ? '-' : v.toFixed(2)).join(' ')}] #${h.count}`;
+        this.debugData = { L: f(L), R: f(R), total: this.repCount, SW: this.SW ? this.SW.toFixed(0) : '-' };
+        this._log(now);
+    }
+
+    _updateHand(key, lm, world, now) {
+        const cfg = CONFIG.sledPull, h = this.hands[key];
+        const W = cfg.cueWeights, MR = cfg.cueMinRange;
+        const names = ['upperArm', 'depth', 'size', 'drop'];
+        const rc = this._rawCues(key, lm, world);
+        h.raw = rc.c;
+
+        const trim = (arr) => { while (arr.length && arr[0].t < now - cfg.normWindowMs) arr.shift(); };
+        if (rc.wrist) h.win.wrist.push({ t: now, x: rc.wrist.x, y: rc.wrist.y });
+        if (rc.depthF !== null) h.win.depthF.push({ t: now, v: rc.depthF });
+        trim(h.win.wrist); trim(h.win.depthF);
+
+        let num = 0, den = 0;
+        names.forEach((nm, i) => {
+            const w = h.win[nm], v = rc.c[i];
+            if (v !== null) w.push({ t: now, v });
+            trim(w);
+            h.n[i] = null;
+            if (v === null || w.length < 3) return;
+            let mn = Infinity, mx = -Infinity;
+            for (const s of w) { if (s.v < mn) mn = s.v; if (s.v > mx) mx = s.v; }
+            if (mx - mn >= MR[nm]) {
+                h.n[i] = (v - mn) / (mx - mn);
+                num += W[nm] * h.n[i];
+                den += W[nm];
+            }
+        });
+
+        if (den <= 0) { h.idle = true; h.pendT = null; h.backPendT = null; return; } // hand idle: hold p, nothing counts
+        h.idle = false;
+        h.everActive = true;
+        h.p = Math.max(0, Math.min(1, this.filters[key].filter(num / den * 100, now) / 100));
+
+        if (h.state === 'ARMED') {
+            if (h.p <= cfg.forwardThresh || h.lastLowT === null) h.lastLowT = now;
+            if (h.p >= cfg.backThresh) {
+                if (h.pendT === null) h.pendT = now;
+                if (now - h.pendT >= cfg.holdMs && this._moved(h) && now - h.lastCountT >= cfg.minPullIntervalMs) {
+                    this._count(key, h, now);
+                }
+            } else {
+                h.pendT = null;
+            }
+        } else { // BACK
+            if (h.p <= cfg.forwardThresh) {
+                if (h.backPendT === null) h.backPendT = now;
+                if (now - h.backPendT >= cfg.holdMs) {
+                    h.state = 'ARMED';
+                    h.backPendT = null;
+                    h.pendT = null;
+                    h.armedSince = now;
+                    h.lastLowT = now;
+                    this.bio.fwd(now, key);
+                }
+            } else {
+                h.backPendT = null;
+            }
+        }
+    }
+
+    /** Cycle amplitude gate (deliberately small): any visible pulling action passes. */
+    _moved(h) {
+        const cfg = CONFIG.sledPull, SW = this.SW;
+        const rng = (arr, k) => { if (arr.length < 2) return 0; let mn = Infinity, mx = -Infinity; for (const s of arr) { if (s[k] < mn) mn = s[k]; if (s[k] > mx) mx = s[k]; } return mx - mn; };
+        const wr = h.win.wrist;
+        const wristMove = Math.hypot(rng(wr, 'x'), rng(wr, 'y')) / SW;
+        const depthMove = rng(h.win.depth, 'v');
+        const armMove = rng(h.win.upperArm, 'v');
+        return wristMove >= cfg.minWristMove || depthMove >= cfg.minDepthMove || armMove >= cfg.minUpperArmMove;
+    }
+
+    _count(key, h, now) {
+        this.repCount++;
+        this.armCounts[key]++;
+        h.count++;
+        this.repTimes.push(now - this.currentRepStartTime);
+        this.currentRepStartTime = now;
+        const peakFwd = h.win.depthF.length ? Math.max(0, ...h.win.depthF.map(s => s.v)) : 0;
+        this.reachDistances.push(peakFwd / (this.torso3D || 0.5));
+        this.bio.pull({ arm: key, tStart: h.lastLowT !== null ? h.lastLowT : now - 400, tEnd: now, tFwd: h.armedSince });
+        h.lastCountT = now;
+        h.flashUntil = now + 300;
+        h.state = 'BACK';
+        h.pendT = null;
+        h.backPendT = null;
+    }
+
+    _log(now) {
+        if (!this.logEnabled || now - this._lastLogT < 33) return;
+        this._lastLogT = now;
+        const row = [now.toFixed(0)];
         for (const k of ['L', 'R']) {
             const h = this.hands[k];
-            h.valid = !!sig[k];
-            if (sig[k]) { h.s = sig[k].s; h.cues = sig[k].cues; }
+            h.raw.forEach(v => row.push(v === null ? '' : v.toFixed(4)));
+            h.n.forEach(v => row.push(v === null ? '' : v.toFixed(3)));
+            row.push(h.p.toFixed(3), h.state, h.count);
         }
-        this.bio.sample(now, lm, world, { sL: this.hands.L.valid ? this.hands.L.s : null, sR: this.hands.R.valid ? this.hands.R.s : null });
-
-        for (const k of ['L', 'R']) if (sig[k]) this._updateHand(k, sig[k], now);
-
-        // Resolve a pending pull once the "both hands together" window has passed
-        if (this.pending && now - this.pending.t >= CONFIG.sledPull.simultaneousWindowMs) {
-            const p = this.pending;
-            this.pending = null;
-            this._resolve(p);
-        }
-
-        const f = (k) => { const h = this.hands[k]; return `${h.state[0]} s=${h.s.toFixed(2)} (h=${h.cues.h === null ? '-' : h.cues.h.toFixed(2)} d=${h.cues.d === null ? '-' : h.cues.d.toFixed(2)} z=${h.cues.z === null ? '-' : h.cues.z.toFixed(2)})`; };
-        this.debugData = {
-            L: f('L'), R: f('R'), counts: `${this.armCounts.L} | ${this.armCounts.R}`,
-            rejects: `simul ${this.simultaneousRejects} / same-hand ${this.sameHandRejects}`
-        };
+        this.frameLog.push(row);
     }
 
-    _updateHand(key, sg, now) {
-        const cfg = CONFIG.sledPull;
-        const h = this.hands[key];
-        if (h.state === 'FORWARD') {
-            const pk = h.peak;
-            pk.wristY = Math.min(pk.wristY, sg.wristY);
-            if (sg.depthRaw !== null) pk.depth = Math.max(pk.depth, sg.depthRaw);
-            if (sg.sizeRaw !== null) pk.size = Math.max(pk.size, sg.sizeRaw);
-            if (h.s < cfg.forwardThresh) { if (h.leaveT === null) h.leaveT = now; } else h.leaveT = null;
-        }
-        let desired = h.state;
-        if (h.s >= cfg.forwardThresh) desired = 'FORWARD';
-        else if (h.s <= cfg.backThresh) desired = 'BACK';
-        if (desired !== h.state) {
-            if (h.pend === desired) {
-                if (now - h.pendT >= cfg.holdMs) { h.pend = null; this._transition(key, desired, now); }
-            } else { h.pend = desired; h.pendT = now; }
-        } else {
-            h.pend = null;
-        }
-    }
-
-    _transition(key, to, now) {
-        const h = this.hands[key];
-        const prev = h.state;
-        h.state = to;
-        if (to === 'FORWARD') {
-            h.fwdEnterT = now;
-            h.leaveT = null;
-            h.peak = { wristY: 1, depth: 0, size: 0 };
-            this.bio.fwd(now, key);
-        } else if (to === 'BACK' && prev === 'FORWARD') {
-            this._candidate(key, now);
-        }
-    }
-
-    _candidate(key, now) {
-        const cfg = CONFIG.sledPull;
-        const h = this.hands[key], other = key === 'L' ? 'R' : 'L', oh = this.hands[other];
-        const cand = {
-            arm: key, t: now, tStart: h.leaveT !== null ? h.leaveT : now - 300, tFwd: h.fwdEnterT,
-            otherOk: oh.s >= cfg.otherHandMin || oh.state === 'FORWARD',
-            peak: { ...h.peak }
-        };
-        const p = this.pending;
-        if (p && p.arm !== key && now - p.t <= cfg.simultaneousWindowMs) {
-            // Both hands pulled back together
-            this.pending = null;
-            this._reject('simultaneous', now, ['L', 'R']);
-            return;
-        }
-        if (p) { this.pending = null; this._resolve(p); }
-        this.pending = cand;
-    }
-
-    _reject(type, now, sides) {
-        if (type === 'simultaneous') { this.simultaneousRejects++; } else { this.sameHandRejects++; }
-        const text = type === 'simultaneous' ? 'ONE HAND AT A TIME' : 'SWITCH HANDS';
-        for (const s of sides) this.cues[s] = { text, until: now + 1000 };
-        this.bio.reject(now, type, sides.length === 1 ? sides[0] : null);
-    }
-
-    _resolve(c) {
-        const cfg = CONFIG.sledPull;
-        const h = this.hands[c.arm];
-        if (!c.otherOk) { this._reject('simultaneous', c.t, [c.arm]); return; }
-        if (cfg.requireAlternation && this.lastCountedArm === c.arm) { this._reject('sameHand', c.t, [c.arm]); return; }
-        if (c.t - h.lastCountT < cfg.minPullIntervalMs) return;
-
-        this.repCount++;
-        this.armCounts[c.arm]++;
-        this.repTimes.push(c.t - this.currentRepStartTime);
-        this.currentRepStartTime = c.t;
-        this.lastCountedArm = c.arm;
-        h.lastCountT = c.t;
-        this.reachDistances.push(c.peak.depth / (this.torso3D || 0.5));
-        this.bio.pull({ arm: c.arm, tStart: c.tStart, tEnd: c.t, tFwd: c.tFwd });
-
-        // Auto-adapt this hand's references toward the observed peak (clamped to the calibration)
-        if (cfg.adaptRefs) {
-            const a = cfg.adaptAlpha, cl = cfg.adaptClamp;
-            const ref = this.refs[c.arm], r0 = this.refs0[c.arm];
-            const mix = (cur, obs, base) => Math.max(base * (1 - cl), Math.min(base * (1 + cl), cur * (1 - a) + obs * a));
-            if (c.peak.wristY < 1) ref.wristY = mix(ref.wristY, c.peak.wristY, r0.wristY);
-            if (r0.depth >= 0.05 && c.peak.depth > 0) ref.depth = mix(ref.depth, c.peak.depth, r0.depth);
-            if (r0.size && c.peak.size > 0) ref.size = mix(ref.size, c.peak.size, r0.size);
-        }
+    getFrameLogCSV() {
+        const h = ['t_ms'];
+        for (const k of ['L', 'R']) h.push(`${k}_c1`, `${k}_c2`, `${k}_c3`, `${k}_c4`, `${k}_n1`, `${k}_n2`, `${k}_n3`, `${k}_n4`, `${k}_p`, `${k}_state`, `${k}_count`);
+        return h.join(',') + '\n' + this.frameLog.map(r => r.join(',')).join('\n');
     }
 
     // ------------------------------------------------------------ live feedback
-    getCues(now) {
-        const out = [];
-        for (const k of ['L', 'R']) {
-            if (this.cues[k] && now < this.cues[k].until) out.push({ side: k, text: this.cues[k].text });
-        }
-        return out;
-    }
+    getCues() { return []; }   // no rejection cues in v1.3
 
-    getHud() {
+    getHud(now = performance.now()) {
         const out = {};
         for (const k of ['L', 'R']) {
             const h = this.hands[k];
-            out[k] = { state: h.state, s: Math.max(0, Math.min(1, h.valid ? h.s : 0)), count: this.armCounts[k] };
+            out[k] = { state: h.state, s: Math.max(0, Math.min(1, 1 - h.p)), count: h.count, flash: now < h.flashUntil };
         }
         return out;
     }
 
+    /** Wrist markers: green while ARMED (forward), coral (default) while BACK. */
     getHighlight() {
         const joints = [];
-        if (this.hands.L.state === 'FORWARD') joints.push(15);
-        if (this.hands.R.state === 'FORWARD') joints.push(16);
+        if (this.hands.L.state === 'ARMED') joints.push(15);
+        if (this.hands.R.state === 'ARMED') joints.push(16);
         return joints.length ? { segments: [], joints } : null;
     }
 

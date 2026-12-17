@@ -10,8 +10,11 @@ const CONFIG = {
     app: {
         name: 'Silver HYROX Home Challenge',
         altName: 'Silver Fitness Home Challenge', // Trademark-safe alternative
-        version: '1.2.0'
+        version: '1.3.0'
     },
+
+    // Spoken prompts during Wall Balls calibration (speechSynthesis; skipped if unsupported or sound is off)
+    voicePrompts: true,
 
     // Google Sheets integration
     // Set this to your Google Apps Script Web App URL to enable auto-export
@@ -35,38 +38,44 @@ const CONFIG = {
     // STATION 1 - Wall Balls (front-facing, head-height counting). App state key stays `sitToStand`.
     wallBalls: {
         durationSeconds: 30,
-        seatedHoldMs: 1500,        // seated calibration: record this long
-        standHoldMs: 1000,         // standing calibration: record this long
-        standDetectFrac: 0.05,     // head must rise this much (fraction of frame height) to count as "standing up"
-        standStableStd: 0.008,     // head y std-dev over 0.6 s must be below this
-        calibTimeoutMs: 10000,     // give up waiting for the stand
-        minRangeFrac: 0.06,        // seated - standing head height must be at least this
-        topTolerance: 0.15,        // reaching 85% of standing height counts
-        bottomTolerance: 0.15,
-        statePersistenceMs: 120,
+        seatedMinMs: 3000,         // step 1 never shorter than this (visible 3-2-1)
+        seatedRecordMs: 1500,      // head/shoulder recorded over the last part of step 1
+        seatedMaxMs: 8000,         // step 1 may extend this long until the head is detected
+        standDetectFrac: 0.04,     // head must rise this much (fraction of frame height) = "stood up"
+        standRecordMs: 1000,       // record this long once the stand is detected
+        standPercentile: 0.20,     // standing height = 20th percentile of headY (the highest values)
+        calibTimeoutMs: 12000,     // step 2 timeout
+        sitBackMaxMs: 4000,        // step 3 maximum
+        minRangeFrac: 0.04,        // seated - standing head height must be at least this
+        topTolerance: 0.35,        // reaching 65% of the way up counts
+        bottomTolerance: 0.30,     // re-arm in the lower 30% band
+        statePersistenceMs: 100,
         minRepIntervalMs: 600,
         adaptLines: true,
         adaptAlpha: 0.2,
-        adaptClamp: 0.2
+        nearMissLowering: true,    // 2 consecutive near-miss rises lower the standing line
+        nearMissAlpha: 0.5,
+        maxLoweringFrac: 0.30,     // total lowering capped at 30% of the calibrated range
+        noseMinVis: 0.4
     },
 
     // STATION 2 - Sled Pull (front-facing, alternating hands). App state key stays `seatedRow`.
     sledPull: {
         durationSeconds: 30,
-        calibHoldMs: 1500,
-        calibTimeoutMs: 8000,
-        cueWeights: { height: 0.45, depth: 0.35, size: 0.20 },
-        sizeBackRatio: 0.70,
-        forwardThresh: 0.70,
-        backThresh: 0.35,
-        holdMs: 60,
-        otherHandMin: 0.45,
-        simultaneousWindowMs: 250, // two pulls finishing within this window = "both hands together"
-        requireAlternation: true,
+        armsCheckMs: 1000,         // arms check window
+        armsCheckPass: 0.70,       // share of frames with all 6 joints visible
+        armsCheckMaxMs: 6000,      // proceed anyway after this
+        normWindowMs: 2500,        // rolling self-normalisation window per hand per cue
+        cueWeights: { upperArm: 0.35, depth: 0.25, size: 0.20, drop: 0.20 },
+        cueMinRange: { upperArm: 0.08, depth: 0.04, size: 0.03, drop: 0.08 },
+        cueMinVis: 0.35,
+        backThresh: 0.60,          // p >= this = pulled back (counts)
+        forwardThresh: 0.40,       // p <= this = reset forward
+        holdMs: 50,
+        minWristMove: 0.08,        // x shoulder width
+        minDepthMove: 0.03,        // metres
+        minUpperArmMove: 0.06,     // x shoulder width
         minPullIntervalMs: 300,
-        adaptRefs: true,
-        adaptAlpha: 0.15,
-        adaptClamp: 0.25,
         virtualResistanceN: null
     },
 
@@ -89,7 +98,7 @@ const CONFIG = {
         minVisibility: 0.5,
         wallBalls: {
             sizeMin: 0.25, sizeMax: 0.75,   // nose -> lowest visible ankle/knee, fraction of frame height
-            headroomMin: 0.22,              // seated nose.y
+            headroomMin: 0.18,              // seated nose.y (portrait stream gives more room)
             hipXMin: 0.15, hipXMax: 0.85,
             facingMin: 0.40,                // shoulder width px / torso px (warn only)
             lightingMin: 0.6,               // mean visibility (warn only)

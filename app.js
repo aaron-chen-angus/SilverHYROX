@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Silver HYROX Home Challenge - Main Application Controller (v1.1)
  *
  * Key design: once the camera starts, the video element persists in the DOM
@@ -256,7 +256,7 @@ class App {
         const m = STATIONS[key];
         const done = key === 'sitToStand' ? this.sitToStandCompleted : this.seatedRowCompleted;
         const res = key === 'sitToStand' ? this.sitToStandResults : this.seatedRowResults;
-        const chip = done ? `<span class="chip chip-done">COMPLETED Â· ${res.reps} reps</span>` : '<span class="chip chip-ready">READY</span>';
+        const chip = done ? `<span class="chip chip-done">COMPLETED · ${res.reps} reps</span>` : '<span class="chip chip-ready">READY</span>';
         const action = done
             ? `<button class="btn btn-secondary btn-small" data-redo="${key}">Redo Station</button>`
             : `<button class="btn btn-primary" data-start="${key}">START</button>`;
@@ -308,20 +308,19 @@ class App {
     renderInstructions() {
         const isWB = this.currentStation === 'sitToStand';
         const steps = isWB ? [
-            'Place the phone upright, directly in front of the chair, about 1.5â€“2 m away (about 1 m on WIDE).',
+            'Place the phone upright, directly in front of the chair, about 1.5–2 m away (about 1 m on WIDE).',
             'Sit facing the camera, feet flat, holding an imaginary ball at your chest.',
-            'Calibration: sit still, then stand up tall when asked, then sit back down.',
+            'Calibration has 3 steps: sit back and hold still for 3 seconds, stand up tall, then sit back down.',
             'On GO, stand up fully while pushing the ball up, then sit back down.',
             'Repeat as many times as you can in 30 seconds.'
         ] : [
-            'Keep the phone where it is â€” upright, in front of you.',
-            'Sit tall facing the camera, feet flat.',
-            'Calibration: reach both arms forward at chest height and show both palms to the camera.',
-            'On GO, pull an imaginary rope hand over hand: reach one hand forward, pull it back to your hip, then the other hand.',
-            'Keep alternating for 30 seconds.'
+            'Keep the phone in front of you, upright.',
+            'Sit tall facing the camera with both arms visible.',
+            'On GO, pull an imaginary rope towards you hand over hand — reach forward, pull back, repeat.',
+            'Every pull with either hand counts.'
         ];
-        const note = isWB ? 'A rep counts each time you rise from sitting to full standing height.'
-            : 'Each hand counts when it reaches forward and pulls back. Hands must take turns â€” pulling with both hands together does not count.';
+        const note = isWB ? 'A rep counts each time you rise from sitting to close to full standing height.'
+            : 'Left and right hands each count. Pull back and forward again for every rep.';
         const m = STATIONS[this.currentStation];
         this.container.innerHTML = `
             <div class="screen instructions-screen">
@@ -376,9 +375,9 @@ class App {
                     </div>
                     <div class="pos-panel" id="posPanel" hidden></div>
                     ${isSP ? `
-                    <div class="lr-counts" id="lrCounts" hidden>L â–¸ <b id="cntL">0</b> | R â–¸ <b id="cntR">0</b></div>
-                    <div class="arm-meter arm-meter-L" id="meterL" hidden><div class="meter-track"><div class="meter-fill" id="fillL"></div><i class="tick" style="bottom:${CONFIG.sledPull.forwardThresh * 100}%"></i><i class="tick" style="bottom:${CONFIG.sledPull.backThresh * 100}%"></i></div><span class="meter-label">L</span><em class="meter-cue" id="cueL"></em></div>
-                    <div class="arm-meter arm-meter-R" id="meterR" hidden><div class="meter-track"><div class="meter-fill" id="fillR"></div><i class="tick" style="bottom:${CONFIG.sledPull.forwardThresh * 100}%"></i><i class="tick" style="bottom:${CONFIG.sledPull.backThresh * 100}%"></i></div><span class="meter-label">R</span><em class="meter-cue" id="cueR"></em></div>`
+                    <div class="lr-counts" id="lrCounts" hidden>L ▸ <b id="cntL">0</b> | R ▸ <b id="cntR">0</b></div>
+                    <div class="arm-meter arm-meter-L" id="meterL" hidden><div class="meter-track"><div class="meter-fill" id="fillL"></div><i class="tick" style="bottom:${(1 - CONFIG.sledPull.backThresh) * 100}%"></i><i class="tick" style="bottom:${(1 - CONFIG.sledPull.forwardThresh) * 100}%"></i></div><span class="meter-label">L</span><em class="meter-cue" id="cueL"></em></div>
+                    <div class="arm-meter arm-meter-R" id="meterR" hidden><div class="meter-track"><div class="meter-fill" id="fillR"></div><i class="tick" style="bottom:${(1 - CONFIG.sledPull.backThresh) * 100}%"></i><i class="tick" style="bottom:${(1 - CONFIG.sledPull.forwardThresh) * 100}%"></i></div><span class="meter-label">R</span><em class="meter-cue" id="cueR"></em></div>`
                     : `<div class="height-gauge" id="heightGauge" hidden><div class="gauge-track"><div class="gauge-marker" id="gaugeMarker"></div></div><span class="gauge-top">STAND</span><span class="gauge-bot">SIT</span></div>`}
                     <div class="live-overlay">
                         <div class="overlay-stack">
@@ -388,7 +387,7 @@ class App {
                         </div>
                     </div>
                     <div class="cue" id="cue" hidden></div>
-                    <div class="track-msg" id="trackMsg" hidden>Tracking lost â€” stay in frame</div>
+                    <div class="track-msg" id="trackMsg" hidden>Tracking lost — stay in frame</div>
                     ${this.debugMode ? '<div class="debug-panel" id="debugPanel"></div>' : ''}
                 </div>
                 <div class="live-controls" id="liveControls">
@@ -449,6 +448,7 @@ class App {
     }
 
     leaveLive() {
+        this.exitFullscreen();
         clearInterval(this.countdownTimer);
         clearInterval(this.testTimer);
         clearTimeout(this._calibTimeout);
@@ -479,8 +479,10 @@ class App {
             <button class="btn btn-primary btn-large" id="btnGo" disabled>START</button>
             <button class="btn btn-link" id="btnAnyway" hidden>Start anyway</button>`;
         document.getElementById('btnCancel').onclick = () => this.leaveLive();
-        document.getElementById('btnGo').onclick = () => this.runCalibration();
-        document.getElementById('btnAnyway').onclick = () => this.runCalibration();
+        const go = async () => { await this.enterFullscreen(); this.runCalibration(); };
+        document.getElementById('btnGo').onclick = go;
+        document.getElementById('btnAnyway').onclick = go;
+        eng.allowReopen = true; // re-negotiate the stream if the phone is rotated while positioning
 
         panel.innerHTML = '<div class="pos-title">Face the camera</div>';
         eng.overlayFn = (ctx, e) => { if (this.phase === 'POSITION') e.drawDashedBox(ctx, this.posChecker.getBox()); };
@@ -521,11 +523,13 @@ class App {
         if (t - this._fpsT >= 1000) { this._fps = Math.round(this._fpsN * 1000 / (t - this._fpsT)); this._fpsN = 0; this._fpsT = t; }
 
         if (this.phase === 'POSITION') {
-            const res = this.posChecker.evaluate(lm, t);
+            const si = eng.streamInfo;
+            const screenPortrait = window.innerHeight >= window.innerWidth;
+            const res = this.posChecker.evaluate(lm, t, { landscapeTip: !!si && screenPortrait && !si.portrait });
             this.updatePositionPanel(res);
             if (this.debugMode) {
                 const dp = document.getElementById('debugPanel');
-                if (dp) dp.innerHTML = `<pre>${res.items.map(i => `${i.ok ? 'OK ' : 'XX '} ${i.id}${i.block ? '' : ' (warn)'}`).join('\n')}\npass=${(res.passFraction * 100).toFixed(0)}% ready=${res.ready} fps=${this._fps || '-'}</pre>`;
+                if (dp) dp.innerHTML = `<pre>${esc(this.streamDebug())}\n${res.items.map(i => `${i.ok ? 'OK ' : 'XX '} ${i.id}${i.block ? '' : ' (warn)'}`).join('\n')}\npass=${(res.passFraction * 100).toFixed(0)}% ready=${res.ready} fps=${this._fps || '-'}</pre>`;
             }
             return;
         }
@@ -558,10 +562,57 @@ class App {
                 }
                 if (this.debugMode) {
                     const dp = document.getElementById('debugPanel');
-                    if (dp) dp.innerHTML = `<pre>${esc(JSON.stringify({ fps: this._fps, ...station.debugData }, null, 1))}</pre>`;
+                    if (dp) dp.innerHTML = `<pre>${esc(this.streamDebug())}\n${esc(JSON.stringify({ fps: this._fps, ...station.debugData }, null, 1))}</pre>`;
                 }
             }
         }
+    }
+
+    streamDebug() {
+        const si = this.poseEngine.streamInfo;
+        if (!si) return 'stream: -';
+        return si.fallback
+            ? `fallback ${si.portrait ? 'portrait' : 'landscape'} ${si.w}×${si.h}`
+            : `stream ${si.w}×${si.h} ${si.portrait ? 'portrait' : 'landscape'} (attempt ${si.attempt})`;
+    }
+
+    speak(text) {
+        try {
+            if (!CONFIG.voicePrompts || !this.soundEnabled || !('speechSynthesis' in window)) return;
+            window.speechSynthesis.cancel();
+            const u = new SpeechSynthesisUtterance(text.toLowerCase());
+            u.lang = 'en-US';
+            u.rate = 0.9;
+            window.speechSynthesis.speak(u);
+        } catch (e) { /* unsupported: skip silently */ }
+    }
+
+    /** Maximise screen space on Android. iOS ignores both calls. */
+    async enterFullscreen() {
+        try {
+            const el = document.documentElement;
+            if (el.requestFullscreen && !document.fullscreenElement) await el.requestFullscreen();
+        } catch (e) { /* ignore */ }
+        try { await screen.orientation?.lock?.('portrait'); } catch (e) { /* ignore */ }
+    }
+
+    exitFullscreen() {
+        try { screen.orientation?.unlock?.(); } catch (e) { /* ignore */ }
+        try { if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen(); } catch (e) { /* ignore */ }
+    }
+
+    downloadFrameLog(key = this.currentStation) {
+        const st = this.getStation(key);
+        const csv = st.getFrameLogCSV ? st.getFrameLogCSV() : '';
+        const blob = new Blob([csv], { type: 'text/csv' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `silver-hyrox-framelog-${STATIONS[key].cfgKey}-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.csv`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 2000);
     }
 
     updateCalibUI() {
@@ -570,7 +621,22 @@ class App {
         const fg = document.getElementById('calibRingFg');
         if (!overlay || !fg || station.calibFailed) return;
         const prompt = station.getCalibPrompt();
-        if (overlay.textContent !== prompt) overlay.textContent = prompt;
+        const step = station.getCalibStep ? station.getCalibStep() : 0;
+        const count = station.getCalibCount ? station.getCalibCount() : null;
+        const sig = `${step}|${prompt}|${count}`;
+        if (sig !== this._calibSig) {
+            this._calibSig = sig;
+            if (step > 0) {
+                overlay.innerHTML = `<div class="calib-step">STEP ${step} OF 3</div><div class="calib-text">${esc(prompt)}</div>${count !== null ? `<div class="calib-count">${count}</div>` : ''}`;
+                if (step !== this._lastCalibStep) {
+                    this._lastCalibStep = step;
+                    this.playTone(CONFIG.sounds.countdownFrequency, 150);
+                    this.speak(prompt.replace('&', 'and'));
+                }
+            } else {
+                overlay.innerHTML = `<div class="calib-text">${esc(prompt).replace(/\n/g, '<br>')}</div>`;
+            }
+        }
         const C = 2 * Math.PI * 19;
         fg.style.strokeDasharray = C.toFixed(2);
         fg.style.strokeDashoffset = (C * (1 - station.getCalibProgress())).toFixed(2);
@@ -580,7 +646,9 @@ class App {
         if (this._retryShown) return;
         this._retryShown = true;
         const station = this.getStation();
-        document.getElementById('overlayStatus').textContent = station.calibMsg;
+        document.getElementById('overlayStatus').innerHTML = `<div class="calib-text">${esc(station.calibMsg)}</div>`;
+        this._calibSig = null;
+        this._lastCalibStep = 0;
         document.getElementById('calibRing').hidden = true;
         document.getElementById('liveControls').innerHTML = `
             <button class="btn btn-secondary" id="btnCancel">Cancel</button>
@@ -610,15 +678,18 @@ class App {
         overlayEl.classList.remove('overlay-ready');
         document.getElementById('posPanel').hidden = true;
         document.getElementById('calibRing').hidden = false;
-        document.getElementById('calibHands').hidden = !isSP;
+        document.getElementById('calibHands').hidden = true; // no pose is required for either station
         document.getElementById('liveControls').innerHTML = '<button class="btn btn-secondary" id="btnCancel">Cancel</button>';
         document.getElementById('btnCancel').onclick = () => this.leaveLive();
 
-        eng.overlayFn = null;
+        eng.allowReopen = false; // never re-open the stream during CALIB or TEST
+        eng.overlayFn = station.drawCalibOverlay ? (ctx, e) => { if (this.phase === 'CALIB') station.drawCalibOverlay(ctx, e); } : null;
         eng.lockSubject(); // lock the largest person closest to the centre
         station.reset();
+        station.logEnabled = this.debugMode;
         station.startCalibration();
-        overlayEl.textContent = station.getCalibPrompt();
+        this._calibSig = null;
+        this._lastCalibStep = 0;
         this.updateCalibUI();
     }
 
@@ -696,9 +767,9 @@ class App {
                         fill.style.background = `hsl(${8 + hud[k].s * 130}deg 90% 55%)`;
                     }
                     const c = document.getElementById(`cnt${k}`);
-                    if (c) c.textContent = hud[k].count;
+                    if (c) { c.textContent = hud[k].count; c.classList.toggle('flash', !!hud[k].flash); }
                     const mt = document.getElementById(`meter${k}`);
-                    if (mt) mt.classList.toggle('extended', hud[k].state === 'FORWARD');
+                    if (mt) mt.classList.toggle('extended', hud[k].state === 'ARMED');
                     const ce = document.getElementById(`cue${k}`);
                     if (ce) ce.textContent = '';
                 }
@@ -730,6 +801,7 @@ class App {
     }
 
     completeStation() {
+        this.exitFullscreen();
         clearInterval(this.testTimer);
         this.phase = 'DONE';
         this.playCompleteSound();
@@ -760,7 +832,7 @@ class App {
         const results = isWB ? this.sitToStandResults : this.seatedRowResults;
         const otherKey = isWB ? 'seatedRow' : 'sitToStand';
         const other = STATIONS[otherKey];
-        const lr = !isWB ? `<p class="lr-line">L ${this.seatedRow.armCounts.L} Â· R ${this.seatedRow.armCounts.R}</p>` : '';
+        const lr = !isWB ? `<p class="lr-line">L ${this.seatedRow.armCounts.L} · R ${this.seatedRow.armCounts.R}</p>` : '';
         this.container.innerHTML = `
             <div class="screen results-screen">
                 ${this.stepperHTML()}
@@ -768,14 +840,16 @@ class App {
                 <h2 class="icon-heading">${ICONS.trophy}<span>${STATIONS[this.currentStation].name.toUpperCase()} COMPLETE</span></h2>
                 <div class="big-score"><span class="big-number">${results.reps}</span><span class="big-label">REPS</span></div>
                 ${lr}
-                ${results.manualStop ? `<p class="manual-stop-note">Stopped manually â€” ${results.elapsedTime}s</p>` : ''}
+                ${results.manualStop ? `<p class="manual-stop-note">Stopped manually — ${results.elapsedTime}s</p>` : ''}
                 <p class="next-hint">Your full performance report appears after both stations.</p>
                 <div class="form-actions">
                     <button class="btn btn-primary btn-large" id="btnNextStation">NEXT: ${other.name}</button>
                     <button class="btn btn-secondary" id="btnRedo">Redo station</button>
                     <button class="btn btn-secondary" id="btnDashboard">Dashboard</button>
+                    ${this.debugMode ? '<button class="btn btn-link" id="btnFrameLog">Download frame log (CSV)</button>' : ''}
                 </div>
             </div>`;
+        if (document.getElementById('btnFrameLog')) document.getElementById('btnFrameLog').onclick = () => this.downloadFrameLog();
         document.getElementById('btnNextStation').onclick = () => { this.currentStation = otherKey; this.setState('INSTRUCTIONS'); };
         document.getElementById('btnDashboard').onclick = () => this.setState('CHALLENGE_DASHBOARD');
         document.getElementById('btnRedo').onclick = async () => {
@@ -833,13 +907,13 @@ class App {
                 <div class="bio-tiles">${BiomechView.sledPullTiles(sp)}</div>
                 ${BiomechView.sledPullExtra(sp)}
                 <div class="chart-grid">
-                    <div class="bio-chart-wrap chart-wide"><div class="bio-chart-title"><span>L / R hand position over 30 s (âœ” counted, âœ– rejected)</span><span class="bio-legend"><span class="lg lg-L">L</span><span class="lg lg-R">R</span></span></div><canvas id="cSpTime" class="bio-chart"></canvas></div>
+                    <div class="bio-chart-wrap chart-wide"><div class="bio-chart-title"><span>L / R hand position over 30 s (✔ counted, ✖ rejected)</span><span class="bio-legend"><span class="lg lg-L">L</span><span class="lg lg-R">R</span></span></div><canvas id="cSpTime" class="bio-chart"></canvas></div>
                     <div class="bio-chart-wrap"><div class="bio-chart-title"><span>Hand path per pull (m)</span><span class="bio-legend"><span class="lg lg-L">L</span><span class="lg lg-R">R</span></span></div><canvas id="cSpPath" class="bio-chart"></canvas></div>
                     <div class="bio-chart-wrap"><div class="bio-chart-title"><span>Mean pull velocity (m/s) with trend</span></div><canvas id="cSpVel" class="bio-chart"></canvas></div>
                 </div>
                 <details class="bio-details"><summary>Per-pull table</summary><div class="bio-table-wrap">${BiomechView.sledPullTable(sp)}</div></details>`
                 : '<p class="bio-empty">No counted pulls were recorded, so there is nothing to analyse for this station.</p>'}
-                ${timing(rowR, rowR?.averageReach ? `<div class="metric-card"><span class="metric-title">Avg reach</span><span class="metric-val">${rowR.averageReach}Ã— torso</span></div>` : '')}
+                ${timing(rowR, rowR?.averageReach ? `<div class="metric-card"><span class="metric-title">Avg reach</span><span class="metric-val">${rowR.averageReach}× torso</span></div>` : '')}
             </section>`;
 
         this.container.innerHTML = `
@@ -849,7 +923,7 @@ class App {
                 <div class="report-grid">
                     <section class="report-card">
                         <h3 class="section-title">SUMMARY</h3>
-                        <p class="report-meta"><strong>${esc(this.participant.nickname)}</strong>${this.participant.age ? ` Â· age ${esc(this.participant.age)}` : ''}<br>${esc(when.toLocaleDateString())} ${esc(when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))}</p>
+                        <p class="report-meta"><strong>${esc(this.participant.nickname)}</strong>${this.participant.age ? ` · age ${esc(this.participant.age)}` : ''}<br>${esc(when.toLocaleDateString())} ${esc(when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))}</p>
                         <div class="total-score-card"><span class="total-label">TOTAL SCORE</span><span class="total-number">${totalScore}</span><span class="total-unit">REPS</span></div>
                         <div class="score-breakdown">
                             <div class="breakdown-row"><span>Wall Balls</span><span>${stsR?.reps || 0}</span></div>
@@ -954,7 +1028,7 @@ class App {
     renderHistory() {
         const history = this.results.getHistory();
         const listHTML = history.length === 0 ? '<p class="empty-state">No saved results yet.</p>'
-            : history.map(r => `<div class="history-card"><div class="history-header"><strong>${esc(r.participant?.nickname)}</strong><span>${esc(new Date(r.timestamp).toLocaleDateString())}</span></div><div class="history-score">${esc(r.totalScore)} reps</div><div class="history-detail">Wall Balls ${esc(r.sitToStand?.reps ?? 'â€“')} Â· Sled Pull ${esc(r.seatedRow?.reps ?? 'â€“')}</div></div>`).join('');
+            : history.map(r => `<div class="history-card"><div class="history-header"><strong>${esc(r.participant?.nickname)}</strong><span>${esc(new Date(r.timestamp).toLocaleDateString())}</span></div><div class="history-score">${esc(r.totalScore)} reps</div><div class="history-detail">Wall Balls ${esc(r.sitToStand?.reps ?? '–')} · Sled Pull ${esc(r.seatedRow?.reps ?? '–')}</div></div>`).join('');
         this.container.innerHTML = `
             <div class="screen history-screen"><h2>History</h2><div class="history-list">${listHTML}</div>
             <div class="form-actions"><button class="btn btn-secondary" id="btnBack">Back</button>${history.length > 0 ? '<button class="btn btn-danger btn-small" id="btnClear">Clear All</button>' : ''}</div></div>`;
