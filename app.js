@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Silver HYROX Home Challenge - Main Application Controller (v1.1)
  *
  * Key design: once the camera starts, the video element persists in the DOM
@@ -34,7 +34,8 @@ class App {
     constructor() {
         this.state = 'HOME';
         this.participant = { nickname: '', gender: '', age: '' };
-        this.bodyMassKg = null; // optional, in-memory only (never saved)
+        this.bodyMassKg = null; // optional, in-memory only (never sent to Sheets)
+        this.anthro = { massKg: null, heightCm: null, chairCm: 45 }; // optional, device-only (+ biomech store)
         this.currentStation = null;
 
         this.poseEngine = new PoseEngine();
@@ -188,7 +189,7 @@ class App {
 
     // ========== PARTICIPANT DETAILS ==========
     renderParticipantDetails() {
-        const p = this.participant;
+        const p = this.participant, a = this.anthro;
         this.container.innerHTML = `
             <div class="screen details-screen">
                 ${this.stepperHTML()}
@@ -197,7 +198,9 @@ class App {
                     <div class="form-group"><label for="nickname">Name / Nickname</label><input type="text" id="nickname" placeholder="Enter name" value="${esc(p.nickname)}" required></div>
                     <div class="form-group"><label for="gender">Gender</label><select id="gender"><option value="">Select...</option><option value="male" ${p.gender === 'male' ? 'selected' : ''}>Male</option><option value="female" ${p.gender === 'female' ? 'selected' : ''}>Female</option><option value="other" ${p.gender === 'other' ? 'selected' : ''}>Other</option><option value="prefer_not_to_say" ${p.gender === 'prefer_not_to_say' ? 'selected' : ''}>Prefer not to say</option></select></div>
                     <div class="form-group"><label for="age">Age</label><input type="number" id="age" inputmode="numeric" placeholder="Age" min="1" max="120" value="${esc(p.age)}"></div>
-                    <div class="form-group"><label for="bodyMass">Body weight (kg) <span class="optional">optional</span></label><input type="number" id="bodyMass" inputmode="decimal" placeholder="e.g. 65" min="20" max="250" step="0.1" value="${this.bodyMassKg ?? ''}"><p class="field-hint">Only used on this device to show power in watts. It is not saved or sent anywhere. Leave blank to see W/kg.</p></div>
+                    <div class="form-group"><label for="bodyMass">Body weight (kg) <span class="optional">optional</span></label><input type="number" id="bodyMass" inputmode="decimal" placeholder="e.g. 65" min="20" max="250" step="0.1" value="${a.massKg ?? ''}"><p class="field-hint">Only used on this device to show power in watts. It is not sent to the results sheet. Leave blank to see W/kg.</p></div>
+                    <div class="form-group"><label for="heightCm">Height (cm) <span class="optional">optional</span></label><input type="number" id="heightCm" inputmode="decimal" placeholder="e.g. 165" min="100" max="230" step="0.5" value="${a.heightCm ?? ''}"><p class="field-hint">Only used on this device for the equation-based power estimate. It is not sent to the results sheet.</p></div>
+                    <div class="form-group"><label for="chairCm">Chair seat height (cm) <span class="optional">optional</span></label><input type="number" id="chairCm" inputmode="decimal" placeholder="45" min="25" max="70" step="0.5" value="${a.chairCm ?? 45}"><p class="field-hint">Defaults to 45 cm. Used with height for the equation-based power estimate. Not sent to the results sheet.</p></div>
                     <div class="form-actions"><button type="submit" class="btn btn-primary">CONTINUE</button><button type="button" class="btn btn-secondary" id="btnBack">Back</button></div>
                 </form>
             </div>`;
@@ -208,11 +211,16 @@ class App {
             const gender = document.getElementById('gender').value;
             const age = document.getElementById('age').value;
             const mass = document.getElementById('bodyMass').value;
+            const height = document.getElementById('heightCm').value;
+            const chair = document.getElementById('chairCm').value;
             if (!nickname) { await this.alertModal('Missing name', 'Please enter a name or nickname.'); return; }
             if (age && (parseInt(age) < 1 || parseInt(age) > 120)) { await this.alertModal('Invalid age', 'Please enter a valid age.'); return; }
             if (mass && (parseFloat(mass) < 20 || parseFloat(mass) > 250)) { await this.alertModal('Invalid weight', 'Please enter a body weight between 20 and 250 kg, or leave it blank.'); return; }
+            if (height && (parseFloat(height) < 100 || parseFloat(height) > 230)) { await this.alertModal('Invalid height', 'Please enter a height between 100 and 230 cm, or leave it blank.'); return; }
+            if (chair && (parseFloat(chair) < 25 || parseFloat(chair) > 70)) { await this.alertModal('Invalid chair height', 'Please enter a chair seat height between 25 and 70 cm.'); return; }
             this.participant = { nickname, gender, age: age ? parseInt(age) : '' };
-            this.bodyMassKg = mass ? parseFloat(mass) : null;
+            this.anthro = { massKg: mass ? parseFloat(mass) : null, heightCm: height ? parseFloat(height) : null, chairCm: chair ? parseFloat(chair) : 45 };
+            this.bodyMassKg = this.anthro.massKg;
             this.setState('SAFETY');
         };
     }
@@ -222,7 +230,7 @@ class App {
         const items = [
             'Use a stable chair with a backrest and no armrests.',
             'Place the chair on a stable, non-slip surface.',
-            'Ensure sufficient space around the participant, including overhead for Wall Balls.',
+            'Ensure sufficient space around the participant and a clear view for the camera.',
             'Keep the camera operator clear of the exercise area.',
             'Participants should only perform movements appropriate for their health and ability.'
         ];
@@ -248,7 +256,7 @@ class App {
         const m = STATIONS[key];
         const done = key === 'sitToStand' ? this.sitToStandCompleted : this.seatedRowCompleted;
         const res = key === 'sitToStand' ? this.sitToStandResults : this.seatedRowResults;
-        const chip = done ? `<span class="chip chip-done">COMPLETED · ${res.reps} reps</span>` : '<span class="chip chip-ready">READY</span>';
+        const chip = done ? `<span class="chip chip-done">COMPLETED Â· ${res.reps} reps</span>` : '<span class="chip chip-ready">READY</span>';
         const action = done
             ? `<button class="btn btn-secondary btn-small" data-redo="${key}">Redo Station</button>`
             : `<button class="btn btn-primary" data-start="${key}">START</button>`;
@@ -300,20 +308,20 @@ class App {
     renderInstructions() {
         const isWB = this.currentStation === 'sitToStand';
         const steps = isWB ? [
-            'Place the phone side-on to the chair, upright (portrait), about 1.5–2 m away (about 1 m on WIDE).',
-            'Sit back in the chair, feet flat.',
-            'Hold an imaginary ball at your chest with both hands.',
-            'On GO, stand up fully and throw the ball upward — both arms reach overhead.',
-            'Sit back down fully. Repeat for 30 seconds.'
+            'Place the phone upright, directly in front of the chair, about 1.5â€“2 m away (about 1 m on WIDE).',
+            'Sit facing the camera, feet flat, holding an imaginary ball at your chest.',
+            'Calibration: sit still, then stand up tall when asked, then sit back down.',
+            'On GO, stand up fully while pushing the ball up, then sit back down.',
+            'Repeat as many times as you can in 30 seconds.'
         ] : [
-            'Keep the phone in the same place as Station 1 — side-on to the chair, upright (portrait).',
-            'Sit tall, feet flat, side-on to the camera.',
-            'Imagine a rope in front of you tied to a heavy sled.',
-            'Reach one arm fully forward — arm straight — grip and pull the rope back to your body.',
-            'Reach forward with the other hand and keep alternating hand over hand for 30 seconds.'
+            'Keep the phone where it is â€” upright, in front of you.',
+            'Sit tall facing the camera, feet flat.',
+            'Calibration: reach both arms forward at chest height and show both palms to the camera.',
+            'On GO, pull an imaginary rope hand over hand: reach one hand forward, pull it back to your hip, then the other hand.',
+            'Keep alternating for 30 seconds.'
         ];
-        const note = isWB ? 'A rep counts only when your arms go overhead AND you sit back down.'
-            : 'A pull counts only when the arm is fully straightened before pulling.';
+        const note = isWB ? 'A rep counts each time you rise from sitting to full standing height.'
+            : 'Each hand counts when it reaches forward and pulls back. Hands must take turns â€” pulling with both hands together does not count.';
         const m = STATIONS[this.currentStation];
         this.container.innerHTML = `
             <div class="screen instructions-screen">
@@ -335,14 +343,19 @@ class App {
     async startLiveSession() {
         const m = STATIONS[this.currentStation];
         const isSP = this.currentStation === 'seatedRow';
-        const station = this.getStation();
         const eng = this.poseEngine;
         this.phase = 'LOADING';
         this._posSig = '';
+        this._retryShown = false;
         document.body.classList.add('is-live');
 
         const settings = this.results.getSettings();
         eng.fitMode = settings.fitMode === 'cover' ? 'cover' : (settings.fitMode === 'contain' ? 'contain' : (CONFIG.ui.defaultFitMode || 'contain'));
+
+        const ringSvg = (id) => `<svg viewBox="0 0 44 44" aria-hidden="true"><circle class="ring-bg" cx="22" cy="22" r="19"/><circle class="ring-fg" id="${id}" cx="22" cy="22" r="19"/></svg>`;
+        const handSvg = `<svg viewBox="0 0 200 110" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+            <g><path d="M30 95 V55 a6 6 0 0 1 12 0 V30 a6 6 0 0 1 12 0 V28 a6 6 0 0 1 12 0 V34 a6 6 0 0 1 12 0 V70 l8 -10 a6 6 0 0 1 10 6 L72 95 Z"/></g>
+            <g transform="translate(200,0) scale(-1,1)"><path d="M30 95 V55 a6 6 0 0 1 12 0 V30 a6 6 0 0 1 12 0 V28 a6 6 0 0 1 12 0 V34 a6 6 0 0 1 12 0 V70 l8 -10 a6 6 0 0 1 10 6 L72 95 Z"/></g></svg>`;
 
         this.container.innerHTML = `
             <div class="live-session">
@@ -363,12 +376,19 @@ class App {
                     </div>
                     <div class="pos-panel" id="posPanel" hidden></div>
                     ${isSP ? `
-                    <div class="lr-counts" id="lrCounts" hidden>L ▸ <b id="cntL">0</b> | R ▸ <b id="cntR">0</b></div>
-                    <div class="arm-meter arm-meter-L" id="meterL" hidden><div class="meter-track"><div class="meter-fill" id="fillL"></div></div><span class="meter-label">L</span><em class="meter-cue" id="cueL"></em></div>
-                    <div class="arm-meter arm-meter-R" id="meterR" hidden><div class="meter-track"><div class="meter-fill" id="fillR"></div></div><span class="meter-label">R</span><em class="meter-cue" id="cueR"></em></div>` : ''}
-                    <div class="live-overlay"><div class="overlay-status" id="overlayStatus">Loading pose model...</div></div>
+                    <div class="lr-counts" id="lrCounts" hidden>L â–¸ <b id="cntL">0</b> | R â–¸ <b id="cntR">0</b></div>
+                    <div class="arm-meter arm-meter-L" id="meterL" hidden><div class="meter-track"><div class="meter-fill" id="fillL"></div><i class="tick" style="bottom:${CONFIG.sledPull.forwardThresh * 100}%"></i><i class="tick" style="bottom:${CONFIG.sledPull.backThresh * 100}%"></i></div><span class="meter-label">L</span><em class="meter-cue" id="cueL"></em></div>
+                    <div class="arm-meter arm-meter-R" id="meterR" hidden><div class="meter-track"><div class="meter-fill" id="fillR"></div><i class="tick" style="bottom:${CONFIG.sledPull.forwardThresh * 100}%"></i><i class="tick" style="bottom:${CONFIG.sledPull.backThresh * 100}%"></i></div><span class="meter-label">R</span><em class="meter-cue" id="cueR"></em></div>`
+                    : `<div class="height-gauge" id="heightGauge" hidden><div class="gauge-track"><div class="gauge-marker" id="gaugeMarker"></div></div><span class="gauge-top">STAND</span><span class="gauge-bot">SIT</span></div>`}
+                    <div class="live-overlay">
+                        <div class="overlay-stack">
+                            <div class="calib-hands" id="calibHands" hidden>${handSvg}</div>
+                            <div class="overlay-status" id="overlayStatus">Loading pose model...</div>
+                            <div class="calib-ring" id="calibRing" hidden>${ringSvg('calibRingFg')}</div>
+                        </div>
+                    </div>
                     <div class="cue" id="cue" hidden></div>
-                    <div class="track-msg" id="trackMsg" hidden>Tracking lost — stay in frame</div>
+                    <div class="track-msg" id="trackMsg" hidden>Tracking lost â€” stay in frame</div>
                     ${this.debugMode ? '<div class="debug-panel" id="debugPanel"></div>' : ''}
                 </div>
                 <div class="live-controls" id="liveControls">
@@ -382,7 +402,6 @@ class App {
         const canvas = document.getElementById('liveCanvas');
         const overlay = document.getElementById('overlayStatus');
 
-        // FIT / FILL pill (persisted in settings)
         const pillFit = document.getElementById('pillFit');
         const updateFitPill = () => {
             pillFit.textContent = eng.fitMode === 'contain' ? 'FIT' : 'FILL';
@@ -405,7 +424,6 @@ class App {
             await eng.startCamera(video, canvas);
             updateFitPill();
 
-            // WIDE pill
             const pillWide = document.getElementById('pillWide');
             if (eng.hasWideOption()) {
                 pillWide.hidden = false;
@@ -445,14 +463,13 @@ class App {
         const station = this.getStation();
         const eng = this.poseEngine;
         const cfgKey = STATIONS[this.currentStation].cfgKey;
-        const isWB = this.currentStation === 'sitToStand';
 
         this.phase = 'POSITION';
         this.posChecker = new PositionChecker(cfgKey);
         station.reset();
 
         const overlay = document.getElementById('overlayStatus');
-        overlay.parentElement.style.display = 'none';
+        overlay.parentElement.parentElement.style.display = 'none';
         const panel = document.getElementById('posPanel');
         panel.hidden = false;
 
@@ -465,7 +482,7 @@ class App {
         document.getElementById('btnGo').onclick = () => this.runCalibration();
         document.getElementById('btnAnyway').onclick = () => this.runCalibration();
 
-        panel.innerHTML = `<div class="pos-msg">${isWB ? 'Position the chair side-on' : 'Position the chair side-on'}</div>`;
+        panel.innerHTML = '<div class="pos-title">Face the camera</div>';
         eng.overlayFn = (ctx, e) => { if (this.phase === 'POSITION') e.drawDashedBox(ctx, this.posChecker.getBox()); };
         eng.highlight = null;
         eng.onPose((lm, side, world, t) => this.handleFrame(lm, side, world, t));
@@ -479,6 +496,7 @@ class App {
             if (panel) {
                 panel.className = `pos-panel ${res.ready ? 'ready' : ''}`;
                 panel.innerHTML = `
+                    <div class="pos-title">Face the camera</div>
                     <div class="pos-msg">${res.ready ? ICONS.check : ICONS.warn}<span>${esc(res.ready ? 'READY' : res.message)}</span></div>
                     <ul class="pos-list">${res.items.map(i =>
                         `<li class="${i.ok ? 'ok' : (i.block ? 'bad' : 'warn')}">${i.ok ? ICONS.check : ICONS.cross}<span>${esc(i.label)}${i.block ? '' : ' <em>(tip)</em>'}</span></li>`).join('')}</ul>
@@ -497,12 +515,17 @@ class App {
         const station = this.getStation();
         const trackMsg = document.getElementById('trackMsg');
 
+        // fps (debug)
+        this._fpsN = (this._fpsN || 0) + 1;
+        if (!this._fpsT) this._fpsT = t;
+        if (t - this._fpsT >= 1000) { this._fps = Math.round(this._fpsN * 1000 / (t - this._fpsT)); this._fpsN = 0; this._fpsT = t; }
+
         if (this.phase === 'POSITION') {
-            const res = this.posChecker.evaluate(lm, side, t);
+            const res = this.posChecker.evaluate(lm, t);
             this.updatePositionPanel(res);
             if (this.debugMode) {
                 const dp = document.getElementById('debugPanel');
-                if (dp) dp.innerHTML = `<pre>${res.items.map(i => `${i.ok ? '✔' : '✖'} ${i.id}${i.block ? '' : ' (warn)'}`).join('\n')}\npass=${(res.passFraction * 100).toFixed(0)}% ready=${res.ready}</pre>`;
+                if (dp) dp.innerHTML = `<pre>${res.items.map(i => `${i.ok ? 'OK ' : 'XX '} ${i.id}${i.block ? '' : ' (warn)'}`).join('\n')}\npass=${(res.passFraction * 100).toFixed(0)}% ready=${res.ready} fps=${this._fps || '-'}</pre>`;
             }
             return;
         }
@@ -512,11 +535,13 @@ class App {
         }
 
         if (this.phase === 'CALIB') {
-            if (!lm) return;
-            const sideLm = eng.getSideLandmarks(lm);
-            const done = station.processCalibrationFrame(sideLm, lm, world, t, eng.dominantSide);
+            const done = station.processCalibrationFrame(lm, world, t);
+            this.updateCalibUI();
+            if (station.calibFailed) { this.showCalibRetry(); return; }
             if (done || station.calibrationComplete) {
                 this.phase = 'COUNTDOWN';
+                document.getElementById('calibRing').hidden = true;
+                document.getElementById('calibHands').hidden = true;
                 document.getElementById('overlayStatus').textContent = 'Calibrated';
                 this._calibTimeout = setTimeout(() => this.runCountdown(), 400);
             }
@@ -525,41 +550,67 @@ class App {
 
         if (this.phase === 'TEST') {
             if (lm && station.testRunning) {
-                const sideLm = eng.getSideLandmarks(lm);
-                station.processFrame(sideLm, lm, world, t, eng.dominantSide);
+                station.processFrame(lm, world, t);
                 eng.highlight = station.getHighlight();
-
                 if (station.repCount > this._lastRepCount) {
                     this._lastRepCount = station.repCount;
                     this.playRepSound();
                 }
-                if (this.currentStation === 'sitToStand' && station.noRepCount > this._lastNoRep) {
-                    this._lastNoRep = station.noRepCount;
-                    this.playNoRepSound();
-                }
                 if (this.debugMode) {
                     const dp = document.getElementById('debugPanel');
-                    if (dp) dp.innerHTML = `<pre>${esc(JSON.stringify(station.debugData, null, 1))}</pre>`;
+                    if (dp) dp.innerHTML = `<pre>${esc(JSON.stringify({ fps: this._fps, ...station.debugData }, null, 1))}</pre>`;
                 }
             }
         }
     }
 
+    updateCalibUI() {
+        const station = this.getStation();
+        const overlay = document.getElementById('overlayStatus');
+        const fg = document.getElementById('calibRingFg');
+        if (!overlay || !fg || station.calibFailed) return;
+        const prompt = station.getCalibPrompt();
+        if (overlay.textContent !== prompt) overlay.textContent = prompt;
+        const C = 2 * Math.PI * 19;
+        fg.style.strokeDasharray = C.toFixed(2);
+        fg.style.strokeDashoffset = (C * (1 - station.getCalibProgress())).toFixed(2);
+    }
+
+    showCalibRetry() {
+        if (this._retryShown) return;
+        this._retryShown = true;
+        const station = this.getStation();
+        document.getElementById('overlayStatus').textContent = station.calibMsg;
+        document.getElementById('calibRing').hidden = true;
+        document.getElementById('liveControls').innerHTML = `
+            <button class="btn btn-secondary" id="btnCancel">Cancel</button>
+            <button class="btn btn-primary btn-large" id="btnRetry">RETRY</button>`;
+        document.getElementById('btnCancel').onclick = () => this.leaveLive();
+        document.getElementById('btnRetry').onclick = () => {
+            this._retryShown = false;
+            document.getElementById('liveControls').innerHTML = '<button class="btn btn-secondary" id="btnCancel">Cancel</button>';
+            document.getElementById('btnCancel').onclick = () => this.leaveLive();
+            document.getElementById('calibRing').hidden = false;
+            this.getStation().retryCalibration();
+            this.poseEngine.lockSubject();
+        };
+    }
+
     // ---- CALIBRATION (2 sec, no re-render) ----
     runCalibration() {
         this._calibStarted = true;
+        this._retryShown = false;
         this.phase = 'CALIB';
         const eng = this.poseEngine;
         const station = this.getStation();
-        const isWB = this.currentStation === 'sitToStand';
+        const isSP = this.currentStation === 'seatedRow';
 
         const overlayEl = document.getElementById('overlayStatus');
-        overlayEl.parentElement.style.display = '';
-        overlayEl.textContent = isWB
-            ? 'Sit back. Hold the ball at your chest. Hold still…'
-            : 'Sit tall, side-on. Reach BOTH arms straight forward. Hold…';
+        overlayEl.parentElement.parentElement.style.display = '';
         overlayEl.classList.remove('overlay-ready');
         document.getElementById('posPanel').hidden = true;
+        document.getElementById('calibRing').hidden = false;
+        document.getElementById('calibHands').hidden = !isSP;
         document.getElementById('liveControls').innerHTML = '<button class="btn btn-secondary" id="btnCancel">Cancel</button>';
         document.getElementById('btnCancel').onclick = () => this.leaveLive();
 
@@ -567,6 +618,8 @@ class App {
         eng.lockSubject(); // lock the largest person closest to the centre
         station.reset();
         station.startCalibration();
+        overlayEl.textContent = station.getCalibPrompt();
+        this.updateCalibUI();
     }
 
     // ---- COUNTDOWN 3-2-1-GO (no re-render) ----
@@ -607,16 +660,14 @@ class App {
         ring.style.strokeDasharray = C.toFixed(2);
         ring.style.strokeDashoffset = '0';
 
-        overlay.parentElement.style.display = 'none';
+        overlay.parentElement.parentElement.style.display = 'none';
         controls.innerHTML = '<button class="btn btn-danger btn-large" id="btnStop">STOP</button>';
         document.getElementById('btnStop').onclick = () => this.manualStop();
 
-        if (isSP) {
-            ['lrCounts', 'meterL', 'meterR'].forEach(id => { const el = document.getElementById(id); if (el) el.hidden = false; });
-        }
+        const show = isSP ? ['lrCounts', 'meterL', 'meterR'] : ['heightGauge'];
+        show.forEach(id => { const el = document.getElementById(id); if (el) el.hidden = false; });
 
         this._lastRepCount = 0;
-        this._lastNoRep = 0;
         eng.overlayFn = (ctx, e) => station.drawOverlay(ctx, e);
         station.startTest();
         this.phase = 'TEST';
@@ -641,13 +692,13 @@ class App {
                 for (const k of ['L', 'R']) {
                     const fill = document.getElementById(`fill${k}`);
                     if (fill) {
-                        fill.style.height = `${Math.round(hud[k].progress * 100)}%`;
-                        fill.style.background = `hsl(${8 + hud[k].progress * 130}deg 90% 55%)`;
+                        fill.style.height = `${Math.round(hud[k].s * 100)}%`;
+                        fill.style.background = `hsl(${8 + hud[k].s * 130}deg 90% 55%)`;
                     }
                     const c = document.getElementById(`cnt${k}`);
                     if (c) c.textContent = hud[k].count;
                     const mt = document.getElementById(`meter${k}`);
-                    if (mt) mt.classList.toggle('extended', hud[k].state === 'EXTENDED');
+                    if (mt) mt.classList.toggle('extended', hud[k].state === 'FORWARD');
                     const ce = document.getElementById(`cue${k}`);
                     if (ce) ce.textContent = '';
                 }
@@ -658,6 +709,13 @@ class App {
             } else {
                 const cue = station.getCue(now);
                 if (cue) { cueEl.textContent = cue; cueEl.hidden = false; } else { cueEl.hidden = true; }
+                const g = station.getGauge(now);
+                const mk = document.getElementById('gaugeMarker');
+                if (g && mk) {
+                    const f = Math.max(0, Math.min(1, (g.head - g.top) / (g.bottom - g.top)));
+                    mk.style.top = `${f * 100}%`;
+                    mk.classList.toggle('flash', g.flash);
+                }
             }
 
             if (remaining <= 10.1 && remaining > 9.9) this.playWarningSound();
@@ -680,7 +738,7 @@ class App {
 
         const station = this.getStation();
         const stationResults = station.getResults();
-        const bio = station.bio.getSummary();
+        const bio = station.bio.getSummary(this.anthro);
 
         if (this.currentStation === 'sitToStand') {
             this.sitToStandCompleted = true;
@@ -692,62 +750,41 @@ class App {
             this.bioSeatedRow = bio;
         }
 
-        this.setState('STATION_RESULTS');
+        // Detailed analysis only at the end: both stations done -> straight to the report
+        this.setState(this.sitToStandCompleted && this.seatedRowCompleted ? 'FINAL_RESULTS' : 'STATION_RESULTS');
     }
 
     // ========== STATION RESULTS ==========
     renderStationResults() {
         const isWB = this.currentStation === 'sitToStand';
         const results = isWB ? this.sitToStandResults : this.seatedRowResults;
-        const bio = isWB ? this.bioSitToStand : this.bioSeatedRow;
-        const bioKey = isWB ? 'wallBalls' : 'sledPull';
-        const stationName = `30-Second ${STATIONS[this.currentStation].name}`;
-        const bothDone = this.sitToStandCompleted && this.seatedRowCompleted;
-        const nextStationName = isWB ? STATIONS.seatedRow.name : STATIONS.sitToStand.name;
-
-        const detailsHTML = `
-            <div class="details-section" id="detailsSection" style="display:none;">
-                <div class="results-metrics">
-                    <div class="metric-card"><span class="metric-title">Elapsed Time</span><span class="metric-val">${results.elapsedTime}s</span></div>
-                    <div class="metric-card"><span class="metric-title">Avg Rep Time</span><span class="metric-val">${results.averageRepTime}s</span></div>
-                    <div class="metric-card"><span class="metric-title">Fastest Rep</span><span class="metric-val">${results.fastestRep}s</span></div>
-                    <div class="metric-card"><span class="metric-title">Slowest Rep</span><span class="metric-val">${results.slowestRep}s</span></div>
-                    <div class="metric-card"><span class="metric-title">Consistency</span><span class="metric-val">${results.consistency}</span></div>
-                    ${!isWB && results.averageReach ? `<div class="metric-card"><span class="metric-title">Avg Reach</span><span class="metric-val">${results.averageReach}× torso</span></div>` : ''}
-                </div>
-            </div>`;
-
-        let actionsHTML = bothDone
-            ? '<button class="btn btn-primary btn-large" id="btnFinalResults">VIEW FINAL RESULTS</button>'
-            : `<button class="btn btn-primary btn-large" id="btnNextStation">NEXT: ${nextStationName}</button>`;
-        actionsHTML += '<button class="btn btn-secondary" id="btnDashboard">DASHBOARD</button>';
-
+        const otherKey = isWB ? 'seatedRow' : 'sitToStand';
+        const other = STATIONS[otherKey];
+        const lr = !isWB ? `<p class="lr-line">L ${this.seatedRow.armCounts.L} Â· R ${this.seatedRow.armCounts.R}</p>` : '';
         this.container.innerHTML = `
             <div class="screen results-screen">
                 ${this.stepperHTML()}
-                <h2 class="icon-heading">${ICONS.trophy}<span>STATION COMPLETE</span></h2>
-                <h3>${stationName}</h3>
+                <img class="station-icon station-icon-lg" src="${STATIONS[this.currentStation].icon}" alt="" width="96" height="96">
+                <h2 class="icon-heading">${ICONS.trophy}<span>${STATIONS[this.currentStation].name.toUpperCase()} COMPLETE</span></h2>
                 <div class="big-score"><span class="big-number">${results.reps}</span><span class="big-label">REPS</span></div>
-                ${results.manualStop ? `<p class="manual-stop-note">Stopped manually — ${results.elapsedTime}s</p>` : ''}
-                ${bio ? BiomechView.renderPanel(bioKey, bio, this.bodyMassKg) : ''}
-                <button class="btn btn-link icon-btn" id="btnDetails">${ICONS.chevDown} View Details</button>
-                ${detailsHTML}
-                <div class="form-actions">${actionsHTML}</div>
+                ${lr}
+                ${results.manualStop ? `<p class="manual-stop-note">Stopped manually â€” ${results.elapsedTime}s</p>` : ''}
+                <p class="next-hint">Your full performance report appears after both stations.</p>
+                <div class="form-actions">
+                    <button class="btn btn-primary btn-large" id="btnNextStation">NEXT: ${other.name}</button>
+                    <button class="btn btn-secondary" id="btnRedo">Redo station</button>
+                    <button class="btn btn-secondary" id="btnDashboard">Dashboard</button>
+                </div>
             </div>`;
-
-        const drawChart = () => { if (bio) BiomechView.drawChart(document.getElementById('bioChart'), bioKey, bio, this.bodyMassKg); };
-        drawChart();
-        window.onresize = drawChart;
-
-        document.getElementById('btnDetails').onclick = () => {
-            const section = document.getElementById('detailsSection');
-            const btn = document.getElementById('btnDetails');
-            if (section.style.display === 'none') { section.style.display = 'block'; btn.innerHTML = `${ICONS.chevUp} Hide Details`; }
-            else { section.style.display = 'none'; btn.innerHTML = `${ICONS.chevDown} View Details`; }
-        };
-        if (document.getElementById('btnFinalResults')) document.getElementById('btnFinalResults').onclick = () => this.setState('FINAL_RESULTS');
-        if (document.getElementById('btnNextStation')) document.getElementById('btnNextStation').onclick = () => { this.currentStation = isWB ? 'seatedRow' : 'sitToStand'; this.setState('INSTRUCTIONS'); };
+        document.getElementById('btnNextStation').onclick = () => { this.currentStation = otherKey; this.setState('INSTRUCTIONS'); };
         document.getElementById('btnDashboard').onclick = () => this.setState('CHALLENGE_DASHBOARD');
+        document.getElementById('btnRedo').onclick = async () => {
+            if (!await this.confirmModal(`Redo ${STATIONS[this.currentStation].name}?`, 'The current result for this station will be replaced.', 'Redo')) return;
+            if (isWB) { this.sitToStandCompleted = false; this.sitToStandResults = null; this.bioSitToStand = null; }
+            else { this.seatedRowCompleted = false; this.seatedRowResults = null; this.bioSeatedRow = null; }
+            this.getStation().reset();
+            this.setState('INSTRUCTIONS');
+        };
     }
 
     // ========== FINAL RESULTS ==========
@@ -755,84 +792,169 @@ class App {
         const totalScore = (this.sitToStandResults?.reps || 0) + (this.seatedRowResults?.reps || 0);
         const sessionResult = this.results.buildSessionResult(this.participant, this.sitToStandResults, this.seatedRowResults);
         const profile = this.results.getFitnessProfile(sessionResult);
+        const stsR = this.sitToStandResults, rowR = this.seatedRowResults;
+        const wb = this.bioSitToStand, sp = this.bioSeatedRow, mass = this.anthro.massKg;
+        const insights = BiomechInsights.generate(wb, sp);
+        const when = new Date(sessionResult.timestamp);
+        const F = BiomechView.f;
 
-        const stsR = this.sitToStandResults;
-        const rowR = this.seatedRowResults;
+        const timing = (r, extra = '') => `
+            <details class="bio-details"><summary>View detailed metrics</summary><div class="results-metrics">
+                <div class="metric-card"><span class="metric-title">Elapsed time</span><span class="metric-val">${r.elapsedTime}s</span></div>
+                <div class="metric-card"><span class="metric-title">Avg rep time</span><span class="metric-val">${r.averageRepTime}s</span></div>
+                <div class="metric-card"><span class="metric-title">Fastest rep</span><span class="metric-val">${r.fastestRep}s</span></div>
+                <div class="metric-card"><span class="metric-title">Slowest rep</span><span class="metric-val">${r.slowestRep}s</span></div>
+                <div class="metric-card"><span class="metric-title">Consistency</span><span class="metric-val">${r.consistency}</span></div>${extra}
+            </div></details>`;
+
+        const wbHasData = wb && wb.session && wb.validReps > 0;
+        const spHasData = sp && sp.session && sp.pulls.length > 0;
+
+        const wbSection = `
+            <section class="report-section report-card" id="secWB">
+                <h3 class="section-title"><img class="station-icon" src="${STATIONS.sitToStand.icon}" alt="" width="40" height="40"> WALL BALLS ANALYSIS <span class="section-reps">${stsR?.reps || 0} reps</span></h3>
+                ${wbHasData ? `
+                <div class="bio-tiles">${BiomechView.wallBallsTiles(wb, mass)}</div>
+                ${BiomechView.wallBallsExtra(wb, mass)}
+                <div class="chart-grid">
+                    <div class="bio-chart-wrap chart-wide"><div class="bio-chart-title"><span>Head height over 30 s (STAND / SIT lines, rep markers)</span></div><canvas id="cWbHead" class="bio-chart"></canvas></div>
+                    <div class="bio-chart-wrap"><div class="bio-chart-title"><span>Mean power per rep (${mass ? 'W' : 'W/kg'})</span><span class="bio-legend"><span class="lg lg-trend">trend</span></span></div><canvas id="cWbPower" class="bio-chart"></canvas></div>
+                    <div class="bio-chart-wrap"><div class="bio-chart-title"><span>Reps per 10 s</span></div><canvas id="cWb10" class="bio-chart"></canvas></div>
+                </div>
+                <details class="bio-details"><summary>Per-rep table</summary><div class="bio-table-wrap">${BiomechView.wallBallsTable(wb, mass)}</div></details>`
+                : '<p class="bio-empty">No valid reps were recorded, so there is nothing to analyse for this station.</p>'}
+                ${timing(stsR)}
+            </section>`;
+
+        const spSection = `
+            <section class="report-section report-card" id="secSP">
+                <h3 class="section-title"><img class="station-icon" src="${STATIONS.seatedRow.icon}" alt="" width="40" height="40"> SLED PULL ANALYSIS <span class="section-reps">${rowR?.reps || 0} pulls</span></h3>
+                ${spHasData ? `
+                <div class="bio-tiles">${BiomechView.sledPullTiles(sp)}</div>
+                ${BiomechView.sledPullExtra(sp)}
+                <div class="chart-grid">
+                    <div class="bio-chart-wrap chart-wide"><div class="bio-chart-title"><span>L / R hand position over 30 s (âœ” counted, âœ– rejected)</span><span class="bio-legend"><span class="lg lg-L">L</span><span class="lg lg-R">R</span></span></div><canvas id="cSpTime" class="bio-chart"></canvas></div>
+                    <div class="bio-chart-wrap"><div class="bio-chart-title"><span>Hand path per pull (m)</span><span class="bio-legend"><span class="lg lg-L">L</span><span class="lg lg-R">R</span></span></div><canvas id="cSpPath" class="bio-chart"></canvas></div>
+                    <div class="bio-chart-wrap"><div class="bio-chart-title"><span>Mean pull velocity (m/s) with trend</span></div><canvas id="cSpVel" class="bio-chart"></canvas></div>
+                </div>
+                <details class="bio-details"><summary>Per-pull table</summary><div class="bio-table-wrap">${BiomechView.sledPullTable(sp)}</div></details>`
+                : '<p class="bio-empty">No counted pulls were recorded, so there is nothing to analyse for this station.</p>'}
+                ${timing(rowR, rowR?.averageReach ? `<div class="metric-card"><span class="metric-title">Avg reach</span><span class="metric-val">${rowR.averageReach}Ã— torso</span></div>` : '')}
+            </section>`;
 
         this.container.innerHTML = `
-            <div class="screen final-results-screen">
+            <div class="screen final-results-screen report">
                 ${this.stepperHTML()}
-                <h2>SILVER HYROX HOME CHALLENGE</h2>
-                <p class="congrats icon-heading">Congratulations, ${esc(this.participant.nickname)}! ${ICONS.trophy}</p>
-                <div class="total-score-card"><span class="total-label">TOTAL SCORE</span><span class="total-number">${totalScore}</span><span class="total-unit">REPS</span></div>
-                <div class="score-breakdown">
-                    <div class="breakdown-row"><span>Wall Balls</span><span>${stsR?.reps || 0}</span></div>
-                    <div class="breakdown-row"><span>Sled Pull</span><span>${rowR?.reps || 0}</span></div>
-                    <div class="breakdown-row breakdown-total"><span>TOTAL</span><span>${totalScore}</span></div>
+                <h2>PERFORMANCE REPORT</h2>
+                <div class="report-grid">
+                    <section class="report-card">
+                        <h3 class="section-title">SUMMARY</h3>
+                        <p class="report-meta"><strong>${esc(this.participant.nickname)}</strong>${this.participant.age ? ` Â· age ${esc(this.participant.age)}` : ''}<br>${esc(when.toLocaleDateString())} ${esc(when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))}</p>
+                        <div class="total-score-card"><span class="total-label">TOTAL SCORE</span><span class="total-number">${totalScore}</span><span class="total-unit">REPS</span></div>
+                        <div class="score-breakdown">
+                            <div class="breakdown-row"><span>Wall Balls</span><span>${stsR?.reps || 0}</span></div>
+                            <div class="breakdown-row"><span>Sled Pull</span><span>${rowR?.reps || 0}</span></div>
+                            <div class="breakdown-row breakdown-total"><span>TOTAL</span><span>${totalScore}</span></div>
+                        </div>
+                        <div class="performance-profile">
+                            <h4>Performance Profile</h4>
+                            <div class="profile-dimension"><span>Lower-Body Endurance</span><span class="profile-level level-${profile.lowerBody.toLowerCase()}">${profile.lowerBody}</span></div>
+                            <div class="profile-dimension"><span>Upper-Body Endurance</span><span class="profile-level level-${profile.upperBody.toLowerCase()}">${profile.upperBody}</span></div>
+                            <div class="profile-dimension"><span>Movement Consistency</span><span class="profile-level level-${profile.consistency.toLowerCase()}">${profile.consistency}</span></div>
+                        </div>
+                    </section>
+                    <section class="report-card">
+                        <h3 class="section-title">KEY INSIGHTS</h3>
+                        <ul class="insight-list">${insights.map(t => `<li>${esc(t)}</li>`).join('')}</ul>
+                        <p class="bio-foot">Automatic, rule-based observations from camera estimates. They describe this session only.</p>
+                    </section>
                 </div>
-                <div class="performance-profile">
-                    <h4>Performance Profile</h4>
-                    <div class="profile-dimension"><span>Lower-Body Endurance</span><span class="profile-level level-${profile.lowerBody.toLowerCase()}">${profile.lowerBody}</span></div>
-                    <div class="profile-dimension"><span>Upper-Body Endurance</span><span class="profile-level level-${profile.upperBody.toLowerCase()}">${profile.upperBody}</span></div>
-                    <div class="profile-dimension"><span>Movement Consistency</span><span class="profile-level level-${profile.consistency.toLowerCase()}">${profile.consistency}</span></div>
-                </div>
-                <div class="biomech-summary">
-                    <h4 class="bio-title">BIOMECHANICS SUMMARY</h4>
-                    <div class="bio-cards">
-                        ${BiomechView.renderSummaryCard('wallBalls', this.bioSitToStand, this.bodyMassKg, 'Wall Balls')}
-                        ${BiomechView.renderSummaryCard('sledPull', this.bioSeatedRow, this.bodyMassKg, 'Sled Pull')}
-                    </div>
+                ${wbSection}
+                ${spSection}
+                <section class="report-card report-section">
+                    <h3 class="section-title">ABOUT THESE NUMBERS</h3>
+                    ${BiomechView.glossary()}
                     <p class="bio-foot">${BIOMECH_FOOTNOTE}</p>
-                </div>
-                <button class="btn btn-link icon-btn" id="btnFinalDetails">${ICONS.chevDown} View Detailed Metrics</button>
-                <div class="details-section" id="finalDetailsSection" style="display:none;">
-                    <div class="final-station-card">
-                        <h4>Station 1: Wall Balls</h4>
-                        <p>Reps: <strong>${stsR?.reps || 0}</strong></p>
-                        <p>Avg Rep Time: ${stsR?.averageRepTime || '-'}s</p>
-                        <p>Fastest Rep: ${stsR?.fastestRep || '-'}s</p>
-                        <p>Slowest Rep: ${stsR?.slowestRep || '-'}s</p>
-                        <p>Consistency: ${stsR?.consistency || '-'}</p>
-                    </div>
-                    <div class="final-station-card">
-                        <h4>Station 2: Sled Pull</h4>
-                        <p>Reps: <strong>${rowR?.reps || 0}</strong></p>
-                        <p>Avg Rep Time: ${rowR?.averageRepTime || '-'}s</p>
-                        <p>Fastest Rep: ${rowR?.fastestRep || '-'}s</p>
-                        <p>Slowest Rep: ${rowR?.slowestRep || '-'}s</p>
-                        <p>Consistency: ${rowR?.consistency || '-'}</p>
-                        <p>Avg Reach: ${rowR?.averageReach || '-'}× torso length</p>
-                    </div>
-                </div>
-                <div class="form-actions">
+                </section>
+                <div class="form-actions report-actions no-print">
                     <button class="btn btn-primary" id="btnSave">SAVE RESULTS</button>
+                    <button class="btn btn-secondary" id="btnPrint">PRINT / SAVE PDF</button>
+                    <button class="btn btn-secondary" id="btnJson">DOWNLOAD DATA (JSON)</button>
                     <button class="btn btn-secondary" id="btnNew">NEW CHALLENGE</button>
                 </div>
                 ${this.footerHTML()}
             </div>`;
 
-        document.getElementById('btnFinalDetails').onclick = () => {
-            const section = document.getElementById('finalDetailsSection');
-            const btn = document.getElementById('btnFinalDetails');
-            if (section.style.display === 'none') { section.style.display = 'block'; btn.innerHTML = `${ICONS.chevUp} Hide Details`; }
-            else { section.style.display = 'none'; btn.innerHTML = `${ICONS.chevDown} View Detailed Metrics`; }
+        const drawCharts = () => {
+            if (wbHasData) {
+                BiomechView.headTrace(document.getElementById('cWbHead'), wb);
+                BiomechView.wbPowerBars(document.getElementById('cWbPower'), wb, mass);
+                BiomechView.per10Bars(document.getElementById('cWb10'), wb.per10s);
+            }
+            if (spHasData) {
+                BiomechView.handTimeline(document.getElementById('cSpTime'), sp);
+                BiomechView.spPathBars(document.getElementById('cSpPath'), sp);
+                BiomechView.spVelBars(document.getElementById('cSpVel'), sp);
+            }
         };
+        drawCharts();
+        window.onresize = drawCharts;
+
         document.getElementById('btnSave').onclick = () => {
             this.results.saveChallengeResult(sessionResult);
             // Biomech goes ONLY to its own localStorage key (never Sheets / results records)
-            BiomechStore.save(sessionResult.timestamp, this.bioSitToStand, this.bioSeatedRow);
+            BiomechStore.save(sessionResult.timestamp, wb, sp, this.anthro);
             const b = document.getElementById('btnSave');
             b.disabled = true;
             b.innerHTML = `${ICONS.check} SAVED`;
         };
+        document.getElementById('btnPrint').onclick = () => this.printReport();
+        document.getElementById('btnJson').onclick = () => this.downloadJson(sessionResult, wb, sp, insights);
         document.getElementById('btnNew').onclick = () => this.setState('HOME');
+    }
+
+    printReport() {
+        // Charts become images for printing; details sections are opened
+        document.querySelectorAll('.report .print-img').forEach(i => i.remove());
+        document.querySelectorAll('.report canvas.bio-chart').forEach(c => {
+            const img = new Image();
+            img.className = 'print-img';
+            // Charts use light strokes, so give the image a dark panel to stay readable on white paper
+            const o = document.createElement('canvas');
+            o.width = c.width; o.height = c.height;
+            const x = o.getContext('2d');
+            x.fillStyle = '#0a0e1f';
+            x.fillRect(0, 0, o.width, o.height);
+            x.drawImage(c, 0, 0);
+            img.src = o.toDataURL('image/png');
+            c.after(img);
+        });
+        document.querySelectorAll('.report details').forEach(d => { d.open = true; });
+        setTimeout(() => window.print(), 80);
+    }
+
+    downloadJson(sessionResult, wb, sp, insights) {
+        const data = {
+            app: CONFIG.app.name, version: CONFIG.app.version, exportedAt: new Date().toISOString(),
+            results: sessionResult, anthropometrics: this.anthro, insights,
+            biomechanics: { wallBalls: wb, sledPull: sp }
+        };
+        const blob = new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `silver-hyrox-${(this.participant.nickname || 'session').replace(/[^a-z0-9_-]+/gi, '_')}-${sessionResult.timestamp.slice(0, 10)}.json`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 2000);
     }
 
     // ========== HISTORY ==========
     renderHistory() {
         const history = this.results.getHistory();
         const listHTML = history.length === 0 ? '<p class="empty-state">No saved results yet.</p>'
-            : history.map(r => `<div class="history-card"><div class="history-header"><strong>${esc(r.participant?.nickname)}</strong><span>${esc(new Date(r.timestamp).toLocaleDateString())}</span></div><div class="history-score">${esc(r.totalScore)} reps</div><div class="history-detail">Wall Balls ${esc(r.sitToStand?.reps ?? '–')} · Sled Pull ${esc(r.seatedRow?.reps ?? '–')}</div></div>`).join('');
+            : history.map(r => `<div class="history-card"><div class="history-header"><strong>${esc(r.participant?.nickname)}</strong><span>${esc(new Date(r.timestamp).toLocaleDateString())}</span></div><div class="history-score">${esc(r.totalScore)} reps</div><div class="history-detail">Wall Balls ${esc(r.sitToStand?.reps ?? 'â€“')} Â· Sled Pull ${esc(r.seatedRow?.reps ?? 'â€“')}</div></div>`).join('');
         this.container.innerHTML = `
             <div class="screen history-screen"><h2>History</h2><div class="history-list">${listHTML}</div>
             <div class="form-actions"><button class="btn btn-secondary" id="btnBack">Back</button>${history.length > 0 ? '<button class="btn btn-danger btn-small" id="btnClear">Clear All</button>' : ''}</div></div>`;
@@ -865,7 +987,6 @@ class App {
         } catch (e) { /* audio unavailable */ }
     }
     playRepSound() { this.playTone(CONFIG.sounds.repBeepFrequency, CONFIG.sounds.repBeepDuration); }
-    playNoRepSound() { this.playTone(CONFIG.sounds.noRepFrequency, CONFIG.sounds.noRepDuration); }
     playCountdownSound() { this.playTone(CONFIG.sounds.countdownFrequency, CONFIG.sounds.countdownDuration); }
     playGoSound() { this.playTone(CONFIG.sounds.goFrequency, CONFIG.sounds.goDuration); }
     playWarningSound() { this.playTone(CONFIG.sounds.warningFrequency, CONFIG.sounds.warningDuration); }

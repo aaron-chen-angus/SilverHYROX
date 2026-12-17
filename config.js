@@ -10,7 +10,7 @@ const CONFIG = {
     app: {
         name: 'Silver HYROX Home Challenge',
         altName: 'Silver Fitness Home Challenge', // Trademark-safe alternative
-        version: '1.1.0'
+        version: '1.2.0'
     },
 
     // Google Sheets integration
@@ -32,78 +32,94 @@ const CONFIG = {
         }
     },
 
-    // STATION 1 (key kept as `wallBalls`; state key in app stays `sitToStand`)
+    // STATION 1 - Wall Balls (front-facing, head-height counting). App state key stays `sitToStand`.
     wallBalls: {
         durationSeconds: 30,
-        // Hip/shoulder rise (proportion of seated torso length) to count as standing
-        hipRiseThreshold: 0.15,
-        // State persistence (ms) - prevents jitter-based false reps
-        statePersistenceMs: 200,
-        // Calibration duration (ms)
-        calibrationDurationMs: 2000,
-        // Arms-overhead gate
-        armsUpTorsoRatio: 0.35,   // wrist must be this many torso-lengths above the shoulder
-        armsUpHoldMs: 120,        // arms must stay up this long
-        minShoulderFlexion: 140   // degrees (elbow fallback); 180 = straight overhead
+        seatedHoldMs: 1500,        // seated calibration: record this long
+        standHoldMs: 1000,         // standing calibration: record this long
+        standDetectFrac: 0.05,     // head must rise this much (fraction of frame height) to count as "standing up"
+        standStableStd: 0.008,     // head y std-dev over 0.6 s must be below this
+        calibTimeoutMs: 10000,     // give up waiting for the stand
+        minRangeFrac: 0.06,        // seated - standing head height must be at least this
+        topTolerance: 0.15,        // reaching 85% of standing height counts
+        bottomTolerance: 0.15,
+        statePersistenceMs: 120,
+        minRepIntervalMs: 600,
+        adaptLines: true,
+        adaptAlpha: 0.2,
+        adaptClamp: 0.2
     },
 
-    // STATION 2 (key kept as `sledPull`; state key in app stays `seatedRow`)
+    // STATION 2 - Sled Pull (front-facing, alternating hands). App state key stays `seatedRow`.
     sledPull: {
         durationSeconds: 30,
-        calibrationDurationMs: 2000,
-        minExtensionAngle: 145,   // default elbow angle for "arm straight" (deg)
-        minReachNorm: 0.80,       // forward reach / calibrated max reach to count as extended
-        pulledReachNorm: 0.40,    // reach below this = pulled back
-        flexAngle: 100,           // elbow angle at or below this = pulled back (deg)
-        extendHoldMs: 80,         // extension must be held this long
-        minPullIntervalMs: 350,   // per arm
-        requireAlternation: false,
-        // Guard: calibrated max reach is never smaller than this x torso length
-        // (stops a participant who did not reach during calibration from making reach trivially easy)
-        minCalibReachTorsoRatio: 0.6,
-        // Optional virtual load (newtons). If set, biomechanics also shows P = F * v_mean.
+        calibHoldMs: 1500,
+        calibTimeoutMs: 8000,
+        cueWeights: { height: 0.45, depth: 0.35, size: 0.20 },
+        sizeBackRatio: 0.70,
+        forwardThresh: 0.70,
+        backThresh: 0.35,
+        holdMs: 60,
+        otherHandMin: 0.45,
+        simultaneousWindowMs: 250, // two pulls finishing within this window = "both hands together"
+        requireAlternation: true,
+        minPullIntervalMs: 300,
+        adaptRefs: true,
+        adaptAlpha: 0.15,
+        adaptClamp: 0.25,
         virtualResistanceN: null
     },
 
     // Tracking settings
     tracking: {
         // One-Euro filter (applied to image AND world landmarks).
-        // Image coordinates are filtered in pixel units and world coordinates in mm,
-        // so `beta` acts on real speed rather than on 0..1 normalised units.
         oneEuro: { minCutoff: 1.2, beta: 0.08, dCutoff: 1.0 },
-        // Warning after this many ms without the locked subject
         lostWarningMs: 750,
-        // Critical loss threshold
         lostCriticalMs: 2000,
-        // Max normalised hip-midpoint jump when matching the locked subject between frames
         lockMaxJump: 0.30,
-        // Minimum visibility for a landmark to be drawn
         drawMinVisibility: 0.35
     },
 
-    // Positional check (runs before START; lenient)
+    // Positional check (front-facing, lenient; runs before START)
     positioning: {
-        windowMs: 1000,           // rolling window
-        passFraction: 0.70,       // required share of passing frames in the window
-        minWindowSpanMs: 600,     // window must hold at least this much data
-        startAnywayMs: 6000,      // show "Start anyway" after this long without READY
+        windowMs: 1000,
+        passFraction: 0.70,
+        minWindowSpanMs: 600,
+        startAnywayMs: 6000,
         minVisibility: 0.5,
         wallBalls: {
-            sizeMin: 0.28, sizeMax: 0.80,     // nose -> lowest visible ankle/knee, fraction of frame height
-            headroomMin: 0.18,                // seated nose.y
-            hipXMin: 0.12, hipXMax: 0.88,
-            sideOnMax: 0.6,                   // |Lshoulder.x - Rshoulder.x| / torso2D (warn only)
-            lightingMin: 0.6,                 // mean landmark visibility (warn only)
-            box: { x0: 0.12, x1: 0.88, y0: 0.14, y1: 0.97 }
+            sizeMin: 0.25, sizeMax: 0.75,   // nose -> lowest visible ankle/knee, fraction of frame height
+            headroomMin: 0.22,              // seated nose.y
+            hipXMin: 0.15, hipXMax: 0.85,
+            facingMin: 0.40,                // shoulder width px / torso px (warn only)
+            lightingMin: 0.6,               // mean visibility (warn only)
+            box: { x0: 0.18, x1: 0.82, y0: 0.20, y1: 0.97 }
         },
         sledPull: {
-            noseHipMin: 0.18,                 // nose -> hip, fraction of frame height
-            hipXMin: 0.10, hipXMax: 0.90,
-            frontSpaceTorso: 0.9,             // shoulder -> frame edge (facing dir) >= this x torso2D
-            sideOnMax: 0.6,
+            noseHipMin: 0.15,               // nose -> hip-mid, fraction of frame height
+            headroomMin: 0.08,
+            hipXMin: 0.15, hipXMax: 0.85,
+            facingMin: 0.40,
             lightingMin: 0.6,
-            box: { x0: 0.10, x1: 0.90, y0: 0.18, y1: 0.80 }
+            box: { x0: 0.12, x1: 0.88, y0: 0.10, y1: 0.78 }
         }
+    },
+
+    // Rule-based report insights (plain-language, non-diagnostic)
+    insights: {
+        max: 6,
+        fatigueDropPct: 15,        // first-3 vs last-3 drop worth mentioning
+        fppaDiffDeg: 4,            // L vs R knee FPPA difference
+        pathDiffPct: 10,           // hand path asymmetry
+        symmetryPct: 15,           // generic L/R symmetry index
+        alternationGoodPct: 90,
+        alternationLowPct: 80,
+        completenessLowPct: 90,    // average rise completeness
+        leanHighDeg: 25,           // forward trunk lean
+        smoothnessPeaks: 2.5,      // average velocity peaks per rise
+        cvHighPct: 25,             // rhythm CV
+        trunkRotationDeg: 15,
+        partialMin: 2
     },
 
     // Countdown settings
@@ -123,14 +139,12 @@ const CONFIG = {
         warningFrequency: 500,
         warningDuration: 300,
         completeFrequency: 1200,
-        completeDuration: 600,
-        noRepFrequency: 260,
-        noRepDuration: 220
+        completeDuration: 600
     },
 
     // Visual design
     ui: {
-        defaultFitMode: 'contain', // 'contain' = operator sees exactly what the model sees
+        defaultFitMode: 'contain',
         buttonMinHeight: '48px'
     },
 

@@ -598,7 +598,7 @@ class PoseEngine {
 // Positional check (lenient; runs before START)
 // ---------------------------------------------------------------------------
 class PositionChecker {
-    /** stationKey: 'wallBalls' | 'sledPull' */
+    /** stationKey: 'wallBalls' | 'sledPull'. Front-facing: uses BOTH sides of the body. */
     constructor(stationKey) {
         this.key = stationKey;
         this.cfg = CONFIG.positioning;
@@ -615,70 +615,54 @@ class PositionChecker {
 
     getBox() { return this.cfg[this.key].box; }
 
-    evaluate(lm, dominantSide, t) {
+    evaluate(lm, t) {
         const c = this.cfg[this.key];
         const minVis = this.cfg.minVisibility;
+        const isWB = this.key === 'wallBalls';
         const items = [];
         const add = (id, label, ok, block, msg) => items.push({ id, label, ok: !!ok, block, msg });
-        const isWB = this.key === 'wallBalls';
 
         if (!lm) {
             add('person', 'Person detected', false, true, 'Step into view');
         } else {
             add('person', 'Person detected', true, true, '');
-            const L = CONFIG.landmarks;
-            const prefix = (dominantSide || 'left') === 'left' ? 'LEFT' : 'RIGHT';
-            const nose = lm[L.NOSE];
-            const sh = lm[L[`${prefix}_SHOULDER`]], el = lm[L[`${prefix}_ELBOW`]], wr = lm[L[`${prefix}_WRIST`]];
-            const hip = lm[L[`${prefix}_HIP`]], kn = lm[L[`${prefix}_KNEE`]], an = lm[L[`${prefix}_ANKLE`]];
-            const vis = (p) => p && p.visibility > minVis;
-            const torso2D = PoseUtils.distancePx(sh, hip) || 1;
+            const vis = (i) => lm[i] && lm[i].visibility > minVis;
+            const nose = lm[0];
+            const req = isWB ? [0, 11, 12, 23, 24, 25, 26] : [0, 11, 12, 13, 14, 15, 16, 23, 24];
+            add('landmarks', 'Key body parts visible', req.every(vis), true,
+                isWB ? 'Show head, shoulders, hips and knees' : 'Show head, shoulders, elbows, wrists and hips');
 
-            // Key landmarks
-            const req = isWB ? [sh, hip, kn] : [sh, el, wr, hip];
-            const keyOk = req.every(vis);
-            add('landmarks', 'Key body parts visible', keyOk, true,
-                isWB ? 'Show shoulder, hip and knee' : 'Show shoulder, elbow, wrist and hip');
+            const hipMid = { x: (lm[23].x + lm[24].x) / 2, y: (lm[23].y + lm[24].y) / 2 };
+            const shMid = { x: (lm[11].x + lm[12].x) / 2, y: (lm[11].y + lm[12].y) / 2 };
 
             // Body size
             if (isWB) {
                 let lowest = null;
-                if (vis(an)) lowest = an.y; else if (vis(kn)) lowest = kn.y;
+                const ank = [27, 28].filter(vis), kn = [25, 26].filter(vis);
+                if (ank.length) lowest = Math.max(...ank.map(i => lm[i].y));
+                else if (kn.length) lowest = Math.max(...kn.map(i => lm[i].y));
                 const frac = lowest === null ? 0 : lowest - nose.y;
-                const sizeOk = lowest !== null && frac >= c.sizeMin && frac <= c.sizeMax;
-                add('size', 'Distance OK', sizeOk, true, frac > c.sizeMax ? 'Move back' : 'Move closer');
+                add('size', 'Distance OK', lowest !== null && frac >= c.sizeMin && frac <= c.sizeMax, true,
+                    frac > c.sizeMax ? 'Move back' : 'Move closer');
             } else {
-                const frac = hip.y - nose.y;
-                add('size', 'Distance OK', frac >= c.noseHipMin, true, 'Move closer');
+                add('size', 'Distance OK', hipMid.y - nose.y >= c.noseHipMin, true, 'Move closer');
             }
 
-            // Headroom (Wall Balls)
-            if (isWB) {
-                add('headroom', 'Space above head', nose.y >= c.headroomMin, true,
-                    'Tilt camera down or step back — space needed above head');
-            }
+            // Headroom
+            add('headroom', 'Space above head', nose.y >= c.headroomMin, true,
+                isWB ? 'Step back or tilt camera down — your head must stay in view when you stand'
+                    : 'Tilt camera down or step back — keep your head in view');
 
-            // Horizontal position
-            const hipX = (lm[23].x + lm[24].x) / 2;
-            add('centre', 'Chair centred', hipX >= c.hipXMin && hipX <= c.hipXMax, true,
-                isWB ? 'Centre the chair' : 'Centre the chair');
+            // Centred
+            add('centre', 'Chair centred', hipMid.x >= c.hipXMin && hipMid.x <= c.hipXMax, true, 'Centre the chair');
 
-            // Front space (Sled Pull)
-            if (!isWB) {
-                const mid = (lm[11].x + lm[12].x) / 2;
-                const facing = (nose.x - mid) >= 0 ? 1 : -1;
-                const distPx = (facing > 0 ? (1 - sh.x) : sh.x) * PoseUtils.vw;
-                add('front', 'Space in front', distPx >= c.frontSpaceTorso * torso2D, true,
-                    "Move chair away from the edge you're facing");
-            }
-
-            // Side-on (warn only)
-            const sideRatio = Math.abs(lm[11].x - lm[12].x) * PoseUtils.vw / torso2D;
-            add('sideon', 'Side-on to camera', sideRatio <= c.sideOnMax, false, 'Turn side-on to the camera');
+            // Facing camera (warn only)
+            const torsoPx = PoseUtils.distancePx(shMid, hipMid) || 1;
+            const shoulderPx = PoseUtils.distancePx(lm[11], lm[12]) || 0;
+            add('facing', 'Facing the camera', shoulderPx / torsoPx >= c.facingMin, false, 'Turn to face the camera');
 
             // Lighting (warn only)
-            const set = [nose, sh, el, wr, hip, kn, an].filter(Boolean);
-            const meanVis = set.reduce((s, p) => s + (p.visibility || 0), 0) / (set.length || 1);
+            const meanVis = req.reduce((s, i) => s + (lm[i].visibility || 0), 0) / req.length;
             add('light', 'Lighting OK', meanVis >= c.lightingMin, false, 'Improve lighting');
         }
 

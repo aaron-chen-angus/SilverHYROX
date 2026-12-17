@@ -490,3 +490,107 @@ p { font-size: 1.05rem; color: var(--silver); }
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ===================================================================
+   v1.2 additions: front-facing calibration UI, height gauge, report
+   =================================================================== */
+.overlay-stack { display: flex; flex-direction: column; align-items: center; gap: 14px; max-width: 94%; }
+.calib-ring { width: 92px; height: 92px; }
+.calib-ring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+.calib-ring .ring-fg { stroke: var(--green); filter: drop-shadow(0 0 6px var(--green)); }
+.calib-hands { width: min(70vw, 300px); color: var(--cyan); opacity: 0.9; filter: drop-shadow(0 0 8px rgba(0, 229, 255, 0.7)); animation: pulseSoft 1.6s ease-in-out infinite; }
+@keyframes pulseSoft { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
+
+.pos-title { font-family: var(--font-head); font-size: 0.7rem; letter-spacing: 0.25em; color: var(--cyan); margin-bottom: 4px; text-transform: uppercase; }
+
+/* Wall Balls height gauge (right edge) */
+.height-gauge {
+    position: absolute; z-index: 11; right: calc(10px + var(--safe-r)); top: 26%; height: 42%; width: 26px;
+    display: flex; flex-direction: column; align-items: center; gap: 4px; pointer-events: none;
+}
+.gauge-track {
+    position: relative; flex: 1; width: 8px; border-radius: 6px; margin: 0 auto;
+    background: linear-gradient(180deg, rgba(76, 223, 124, 0.5), rgba(0, 229, 255, 0.5));
+    border: 1px solid rgba(255, 255, 255, 0.5);
+}
+.gauge-marker {
+    position: absolute; left: 50%; top: 100%; width: 20px; height: 20px; transform: translate(-50%, -50%);
+    border-radius: 50%; background: rgba(0, 229, 255, 0.5); border: 3px solid #fff; box-shadow: 0 0 12px var(--cyan);
+    transition: top 0.08s linear;
+}
+.gauge-marker.flash { background: var(--green); box-shadow: 0 0 22px var(--green); }
+.gauge-top, .gauge-bot { font-family: var(--font-head); font-size: 0.5rem; letter-spacing: 0.08em; }
+.gauge-top { order: -1; color: var(--green); }
+.gauge-bot { color: var(--cyan); }
+
+/* Sled Pull meter threshold ticks */
+.meter-track { position: relative; }
+.meter-track .tick { position: absolute; left: -3px; right: -3px; height: 2px; background: #fff; opacity: 0.85; }
+
+.lr-line { font-family: var(--font-head); font-size: 1.1rem; color: var(--silver-light); letter-spacing: 0.1em; }
+.next-hint { font-size: 1rem; color: var(--text-secondary); max-width: 360px; }
+
+/* ===== Performance report ===== */
+.report { max-width: 960px; }
+.report-grid { display: grid; grid-template-columns: 1fr; gap: 16px; width: 100%; }
+.report-card {
+    width: 100%; text-align: left; padding: 16px; border-radius: var(--radius);
+    background: var(--panel); border: 1px solid rgba(0, 229, 255, 0.35); box-shadow: inset 0 0 22px rgba(0, 229, 255, 0.07);
+    display: flex; flex-direction: column; gap: 12px;
+}
+.report-section { margin-top: 2px; }
+.section-title { font-size: 0.85rem; letter-spacing: 0.18em; color: var(--cyan); display: flex; align-items: center; gap: 10px; flex-wrap: wrap; text-shadow: 0 0 10px rgba(0, 229, 255, 0.5); }
+.section-reps { margin-left: auto; font-size: 0.8rem; color: var(--white); letter-spacing: 0.08em; }
+.report-meta { font-size: 1.05rem; color: var(--silver-light); }
+.report-card .total-score-card, .report-card .score-breakdown, .report-card .performance-profile { max-width: 100%; align-self: stretch; }
+.insight-list { list-style: none; display: flex; flex-direction: column; gap: 8px; }
+.insight-list li { padding: 10px 12px; background: rgba(10, 14, 31, 0.6); border-left: 3px solid var(--cyan); border-radius: var(--radius-sm); font-size: 1.05rem; color: var(--silver-light); }
+.chart-grid { display: grid; grid-template-columns: 1fr; gap: 14px; }
+.chart-wide { grid-column: 1 / -1; }
+.glossary dl { display: grid; grid-template-columns: 1fr; gap: 2px; margin-top: 8px; }
+.glossary dt { color: var(--cyan); font-weight: 700; margin-top: 8px; }
+.glossary dd { color: var(--silver-light); font-size: 0.98rem; }
+.bio-limit { color: var(--coral); font-size: 0.98rem; margin-top: 6px; }
+.low { color: var(--text-secondary); opacity: 0.75; font-style: italic; cursor: help; }
+.report-actions { flex-direction: row; flex-wrap: wrap; justify-content: center; }
+.print-img { display: none; }
+.report .bio-tiles { grid-template-columns: repeat(2, 1fr); }
+
+@media (min-width: 720px) {
+    .report-grid { grid-template-columns: 1fr 1fr; align-items: start; }
+    .chart-grid { grid-template-columns: 1fr 1fr; }
+    .report .bio-tiles { grid-template-columns: repeat(3, 1fr); }
+    .glossary dl { grid-template-columns: 220px 1fr; gap: 4px 16px; }
+    .glossary dt { margin-top: 0; }
+}
+@media (min-width: 960px) {
+    .report .bio-tiles { grid-template-columns: repeat(5, 1fr); }
+}
+
+/* ===== Print / save PDF ===== */
+@media print {
+    @page { margin: 14mm; }
+    html, body { background: #fff !important; color: #111 !important; min-height: 0; }
+    body::before, body::after { display: none !important; }
+    .stepper, .no-print, .app-footer, .live-session, .modal-backdrop { display: none !important; }
+    #app { max-width: 100% !important; padding: 0 !important; min-height: 0; }
+    .screen { animation: none; padding: 0; }
+    .report *, .report *::before, .report *::after {
+        color: #111 !important; background: transparent !important; box-shadow: none !important; text-shadow: none !important;
+        border-color: #bbb !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; filter: none !important;
+    }
+    .report .low { color: #666 !important; }
+    .report h2 { font-size: 1.4rem; text-align: center; }
+    .report-grid { display: block; }
+    .report-card { break-inside: avoid; margin-bottom: 10px; border: 1px solid #bbb; padding: 10px; }
+    .report-section { break-before: page; }
+    canvas.bio-chart { display: none !important; }
+    .print-img { display: block !important; width: 100%; height: auto; border-radius: 6px; }
+    .bio-tiles { grid-template-columns: repeat(3, 1fr) !important; }
+    .bio-tile { border: 1px solid #ccc; }
+    .bio-table-wrap { overflow: visible; }
+    .bio-table { font-size: 7pt; white-space: normal; }
+    .station-icon { filter: none !important; }
+    details > summary { display: none; }
+    .bio-details .glossary, .bio-details .bio-table-wrap, .bio-details .results-metrics { display: block; }
+}
