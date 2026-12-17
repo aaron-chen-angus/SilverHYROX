@@ -506,6 +506,73 @@ class BiomechStore {
 }
 
 // ---------------------------------------------------------------------------
+// Flat export of the biomechanics session summary (additive Google Sheets columns)
+// ---------------------------------------------------------------------------
+/**
+ * Column order = the order of the EXT_COLS list in apps-script/Code.gs. Keep both in sync.
+ * Raw body weight, height and chair height are NEVER exported. Power is exported per kg.
+ */
+const BIOMECH_EXPORT_KEYS = [
+    'appVersion', 'schemaVersion', 'modelVariant', 'wbScaleMPerPx', 'spScaleMPerPx',
+    // Wall Balls
+    'wbPartial', 'wbCompletenessPct', 'wbSitDepthPct', 'wbRiseTimeS', 'wbLowerTimeS', 'wbCycleTimeS',
+    'wbHeadDispM', 'wbHipRiseM', 'wbRiseVelMps', 'wbPeakVelMps', 'wbPowerMeanWkg', 'wbPowerBestWkg', 'wbPowerPeakWkg',
+    'wbKneeRomL', 'wbKneeRomR', 'wbHipRomL', 'wbHipRomR', 'wbTrunkLeanDeg', 'wbTrunkLatDeg', 'wbFppaL', 'wbFppaR',
+    'wbShiftCm', 'wbSwayCm', 'wbSmoothPeaks', 'wbFatiguePowerPct', 'wbFatigueVelPct', 'wbRhythmCvPct',
+    'wbSymKneePct', 'wbSymHipPct', 'wbSymFppaPct', 'wbReps0to10', 'wbReps10to20', 'wbReps20to30', 'wbEquationPowerW',
+    // Sled Pull
+    'spPullsL', 'spPullsR', 'spAlternationPct', 'spPullTimeS', 'spResetTimeS', 'spPathM', 'spDepthExcM', 'spVertExcM',
+    'spAmplitudeM', 'spVelMps', 'spPeakVelMps', 'spElbowRomL', 'spElbowRomR', 'spShoRomL', 'spShoRomR',
+    'spTrunkRotDeg', 'spTrunkLatDeg', 'spCadencePpm', 'spRhythmCvPct', 'spTimingSymPct',
+    'spSymCountPct', 'spSymPathPct', 'spSymVelPct', 'spSymElbowPct', 'spSymShoPct',
+    'spFatigueVelPct', 'spFatiguePathPct', 'spPulls0to10', 'spPulls10to20', 'spPulls20to30'
+];
+
+class BiomechExport {
+    /** Returns a flat object of the additional Sheets columns (numbers rounded; '' when unavailable). */
+    static flatten(wb, sp) {
+        const r = (v, d = 3) => (v === null || v === undefined || !isFinite(v)) ? '' : +v.toFixed(d);
+        const o = { appVersion: CONFIG.app.version, schemaVersion: 3, modelVariant: CONFIG.pose.modelVariant,
+            wbScaleMPerPx: r(wb && wb.mPerPx, 6), spScaleMPerPx: r(sp && sp.mPerPx, 6) };
+        BIOMECH_EXPORT_KEYS.forEach(k => { if (!(k in o)) o[k] = ''; });
+
+        if (wb && wb.session && wb.validReps > 0) {
+            const s = wb.session, m = (k) => s[k].mean;
+            Object.assign(o, {
+                wbPartial: wb.partialCount, wbCompletenessPct: r(m('completeness'), 1), wbSitDepthPct: r(m('depth'), 1),
+                wbRiseTimeS: r(m('tRise')), wbLowerTimeS: r(m('tLower')), wbCycleTimeS: r(m('tCycle')),
+                wbHeadDispM: r(m('headDisp')), wbHipRiseM: r(m('dh')), wbRiseVelMps: r(m('vMean')), wbPeakVelMps: r(m('vPeak')),
+                wbPowerMeanWkg: r(m('powerMean'), 2), wbPowerBestWkg: r(s.powerMean.best, 2), wbPowerPeakWkg: r(m('powerPeak'), 2),
+                wbKneeRomL: r(m('kneeRomL'), 1), wbKneeRomR: r(m('kneeRomR'), 1), wbHipRomL: r(m('hipRomL'), 1), wbHipRomR: r(m('hipRomR'), 1),
+                wbTrunkLeanDeg: r(m('lean'), 1), wbTrunkLatDeg: r(m('latLean'), 1), wbFppaL: r(m('fppaL'), 1), wbFppaR: r(m('fppaR'), 1),
+                wbShiftCm: r(m('shift'), 1), wbSwayCm: r(m('sway'), 1), wbSmoothPeaks: r(m('smooth'), 2),
+                wbFatiguePowerPct: r(s.fatiguePower, 1), wbFatigueVelPct: r(s.fatigueVelocity, 1), wbRhythmCvPct: r(s.rhythmCv, 1),
+                wbSymKneePct: r(s.symKnee, 1), wbSymHipPct: r(s.symHip, 1), wbSymFppaPct: r(s.symFppa, 1),
+                wbReps0to10: wb.per10s[0], wbReps10to20: wb.per10s[1], wbReps20to30: wb.per10s[2],
+                wbEquationPowerW: r(s.equationPowerW, 1)
+            });
+        }
+        if (sp && sp.session && sp.pulls.length > 0) {
+            const s = sp.session, m = (k) => s[k].mean, ph = s.perHand;
+            Object.assign(o, {
+                spPullsL: s.count.L, spPullsR: s.count.R, spAlternationPct: r(s.alternationInfo, 1),
+                spPullTimeS: r(m('pullTime')), spResetTimeS: r(m('resetTime')), spPathM: r(m('path')),
+                spDepthExcM: r(m('depthExc')), spVertExcM: r(m('vertExc')), spAmplitudeM: r(m('amplitude')),
+                spVelMps: r(m('vMean')), spPeakVelMps: r(m('vPeak')),
+                spElbowRomL: r(ph.L.elbowRom, 1), spElbowRomR: r(ph.R.elbowRom, 1), spShoRomL: r(ph.L.shoRom, 1), spShoRomR: r(ph.R.shoRom, 1),
+                spTrunkRotDeg: r(m('rotation'), 1), spTrunkLatDeg: r(m('latLean'), 1),
+                spCadencePpm: r(s.cadence, 1), spRhythmCvPct: r(s.rhythmCv, 1), spTimingSymPct: r(s.timingSym, 1),
+                spSymCountPct: r(s.sym.count, 1), spSymPathPct: r(s.sym.path, 1), spSymVelPct: r(s.sym.vMean, 1),
+                spSymElbowPct: r(s.sym.elbowRom, 1), spSymShoPct: r(s.sym.shoRom, 1),
+                spFatigueVelPct: r(s.fatigueVelocity, 1), spFatiguePathPct: r(s.fatiguePath, 1),
+                spPulls0to10: sp.per10s[0], spPulls10to20: sp.per10s[1], spPulls20to30: sp.per10s[2]
+            });
+        }
+        return o;
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Rule-based insights (plain language, non-diagnostic)
 // ---------------------------------------------------------------------------
 class BiomechInsights {

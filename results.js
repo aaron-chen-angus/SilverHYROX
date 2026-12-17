@@ -53,7 +53,7 @@ class ResultsManager {
     /**
      * Save challenge result (local + Google Sheets)
      */
-    saveChallengeResult(result) {
+    saveChallengeResult(result, extra) {
         try {
             // Save locally
             const history = this.getHistory();
@@ -62,7 +62,7 @@ class ResultsManager {
 
             // Send to Google Sheets if configured
             if (CONFIG.googleSheetsWebhookUrl) {
-                this.sendToGoogleSheets(result);
+                this.sendToGoogleSheets(result, extra);
             }
 
             return { success: true };
@@ -75,7 +75,7 @@ class ResultsManager {
     /**
      * Send result to Google Sheets via Apps Script webhook
      */
-    async sendToGoogleSheets(result) {
+    async sendToGoogleSheets(result, extra) {
         const url = CONFIG.googleSheetsWebhookUrl;
         if (!url) return { sent: false, reason: 'No webhook URL configured' };
 
@@ -102,11 +102,15 @@ class ResultsManager {
                 rowAvgReach: result.seatedRow?.averageReach || ''
             };
 
+            // v1.4: the 18 keys above are unchanged. Biomechanics columns are ADDED after them
+            // (flat object from BiomechExport.flatten). Existing keys can never be overridden.
+            const payload = Object.assign({}, extra || {}, flat);
+
             await fetch(url, {
                 method: 'POST',
                 mode: 'no-cors',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(flat)
+                body: JSON.stringify(payload)
             });
             return { sent: true };
         } catch (error) {

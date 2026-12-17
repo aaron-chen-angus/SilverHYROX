@@ -1,273 +1,168 @@
-# Silver HYROX Home Challenge — System, Data, Scientific & Analytical Manual
+# Silver HYROX Home Challenge: Scientific and Technical Manual
 
-A mobile-friendly, browser-based fitness challenge for older adults and community fitness programmes. It uses the Google MediaPipe Pose Landmarker to automatically count repetitions across two 30-second seated exercise stations (**Wall Balls** and **Sled Pull** since v1.1.0, front-facing since v1.2.0, lenient counting and portrait stream since v1.3.0), then combines them into a single challenge score.
-
-> **v1.1.0 / v1.2.0 note.** v1.2.0 switches both stations to a **front-facing** camera with calibration-based counting, and moves all detailed analysis into one report shown after both stations. **v1.1.0 naming note.** Station 1 was *Sit-to-Stand* and Station 2 was *Seated Row* in v1.0. To keep history, the Google Sheet and the R dashboard working, all data keys, file names and export fields are unchanged (`sitToStand`, `seatedRow`, `sts*`, `row*`, `sit-to-stand.js`, `seated-row.js`). Read `sts*` as Wall Balls and `row*` as Sled Pull. Old v1.0 results (Sit-to-Stand / Seated Row counts) are not directly comparable with v1.1 counts because the movements and counting rules changed. See §5, §6, §6A, §6B.
+**Version 1.4.0** · Camera-based, 60-second, two-station seated functional-fitness challenge with biomechanical analysis and a live analytics dashboard.
 
 **An independent senior fitness challenge. Not affiliated with HYROX.**
 
-> **Silver HYROX is a computer-vision-assisted fitness challenge / functional-performance application. It is not a medical diagnostic device.** All outputs are automated movement counts and derived indicators; they are intended for fitness, wellness, engagement, and educational use, not clinical diagnosis.
+> **Silver HYROX is a computer-vision-assisted fitness and functional-performance application. It is not a medical device and is not a diagnostic tool.** All outputs are automated movement counts and derived estimates intended for fitness, wellness, engagement, education and research-support use. They have **not** been clinically validated.
 
-> **Quick access** — App: https://aaron-chen-angus.github.io/SilverHYROX/ · R Shiny Dashboard: https://intellicare.shinyapps.io/SilverHyroxDashboard/ · Repository: https://github.com/aaron-chen-angus/SilverHYROX · Live Results Sheet: https://docs.google.com/spreadsheets/d/1P-09DEozBacsb7OGXcxDaReKPsnWeIlWjnaUUzjlMvE/ (details in §2).
+| Resource | Link |
+|---|---|
+| Application (GitHub Pages) | https://aaron-chen-angus.github.io/SilverHYROX/ |
+| Source repository | https://github.com/aaron-chen-angus/SilverHYROX |
+| R Shiny dashboard (legacy, reads the first sheet tab) | https://intellicare.shinyapps.io/SilverHyroxDashboard/ |
+| Live results sheet | https://docs.google.com/spreadsheets/d/1P-09DEozBacsb7OGXcxDaReKPsnWeIlWjnaUUzjlMvE/ |
 
 ---
 
-## 1. Silver HYROX Overview
+## Contents
 
-### Purpose
-Silver HYROX Home Challenge provides an engaging, low-equipment fitness challenge that automatically counts exercise repetitions using a phone/tablet/laptop camera and computer vision, removing the need for a person to manually count. It is designed for senior and community fitness contexts.
+1. [Overview](#1-overview)
+2. [Release history](#2-release-history)
+3. [System architecture](#3-system-architecture)
+4. [Deployment and setup](#4-deployment-and-setup)
+5. [Participant and operator protocol](#5-participant-and-operator-protocol)
+6. [Computer-vision pipeline](#6-computer-vision-pipeline)
+7. [Station 1: Wall Balls](#7-station-1-wall-balls)
+8. [Station 2: Sled Pull](#8-station-2-sled-pull)
+9. [Biomechanical analysis](#9-biomechanical-analysis)
+10. [Scoring, fitness profile and the Performance Report](#10-scoring-fitness-profile-and-the-performance-report)
+11. [Data model and data dictionary](#11-data-model-and-data-dictionary)
+12. [Google Sheets integration and Apps Script](#12-google-sheets-integration-and-apps-script)
+13. [Analytics dashboard (Dashboard tab)](#13-analytics-dashboard-dashboard-tab)
+14. [Statistical analysis guidance](#14-statistical-analysis-guidance)
+15. [R and R Shiny integration](#15-r-and-r-shiny-integration)
+16. [Configuration and tuning reference](#16-configuration-and-tuning-reference)
+17. [Diagnostics and debug mode](#17-diagnostics-and-debug-mode)
+18. [Scientific considerations and limitations](#18-scientific-considerations-and-limitations)
+19. [Validation roadmap](#19-validation-roadmap)
+20. [Data quality](#20-data-quality)
+21. [Privacy and ethics](#21-privacy-and-ethics)
+22. [Troubleshooting](#22-troubleshooting)
+23. [References](#23-references)
 
-### Intended users
+---
+
+## 1. Overview
+
+### 1.1 Purpose
+Silver HYROX Home Challenge gives older adults and community fitness programmes an engaging, low-equipment challenge in which repetitions are counted automatically from a phone or tablet camera, removing the need for manual counting. A single front-facing camera also yields a set of biomechanical estimates (power, joint range of motion, symmetry, fatigue) that are reported to the participant and, since v1.4, exported to a shared sheet for population-level analytics.
+
+### 1.2 Intended users
 - Older adults and active-ageing programmes
-- Community health and fitness-engagement initiatives
-- Fitness screening and demonstration events
-- Educational demonstrations of computer vision
+- Community health, fitness-engagement and research-support initiatives
+- Screening and demonstration events; teaching of applied computer vision
 
-An **operator** conducts the session while the **participant** performs the exercises; the camera is placed to view the participant from the side.
+An **operator** runs the session; the **participant** performs the exercises. The operator never needs to touch the phone once the session has started.
 
-### Senior / community fitness context
-The two stations are seated/chair-based movements chosen for accessibility. Wall Balls builds on the sit-to-stand construct (lower-body functional endurance) with a push-up throw; Sled Pull is a custom upper-body functional-movement endurance task. Neither is a validated protocol. See §14.
+### 1.3 The two stations
 
-### Station 1 — 30-Second Wall Balls
-Seated facing the camera, holding an imaginary ball at the chest, the participant stands up (pushing the ball up) and sits back down. A rep counts each time the head rises from the participants own calibrated seated height to within about two thirds of their calibrated standing height. See §5.
-
-### Station 2 — 30-Second Sled Pull
-Seated facing the camera, the participant imagines a rope tied to a heavy sled and pulls it hand over hand. Every pull by the left hand and every pull by the right hand counts as 1 rep, whatever the range of motion. See §6.
-
-### Role of MediaPipe Pose Landmarker
-The app loads MediaPipe Tasks-Vision **Pose Landmarker (lite, float16)** in the browser (`runningMode: 'VIDEO'`, single pose, GPU delegate). Each frame yields 33 body landmarks (normalized `x`, `y`, plus `z`, `visibility`). The app uses landmarks 11–28 (shoulders, elbows, wrists, hips, knees, ankles) and automatically selects the more visible body side ("dominant side") for measurement.
-
-### Operator-controlled test start
-Each station uses explicit operator control: a ~2-second calibration captures the baseline, a 3-second countdown runs, then a 30-second timer starts. The operator can stop early (recorded as a manual stop). The timer auto-stops at 30 seconds.
-
-### Automatic repetition counting
-Each station runs a small state machine with temporal persistence to avoid jitter-based miscounts:
-- **Wall Balls:** head `DOWN → UP` (calibrated seated height to 65% of the way up) = 1 rep (persistence 100 ms).
-- **Sled Pull:** per hand `ARMED → BACK` (pull back, then forward again) = 1 rep for that hand (see §6).
-
-### Test duration
-Both stations are fixed at 30 seconds (`durationSeconds: 30`).
-
-### Station progression
-Participant setup → Wall Balls (position check → calibrate → countdown → 30 s) → Sled Pull (position check → calibrate → countdown → 30 s) → combined results → optional save.
-
-### Final combined score
-`totalScore = sitToStand.reps + seatedRow.reps` (sum of repetition counts across both stations).
-
-### Subsidiary metrics generated
-Per station: elapsed time, average rep time, fastest rep, slowest rep, and a consistency rating (coefficient-of-variation band). Seated Row additionally computes average reach (normalized to torso length). A non-clinical "fitness profile" (Lower-Body / Upper-Body / Consistency bands) is computed for display but is not exported (see §4/§7).
-
-### Local storage and Google Sheets data collection
-Every saved result is written to browser `localStorage` (key `silverHyrox_results`). If a webhook URL is configured (it is, by default), a flattened result is also POSTed to a Google Apps Script Web App that appends a row to the Live Results Google Sheet.
-
-### Application limitations
-Measurements are camera-based estimates dependent on camera angle, lighting, occlusion, chair placement, and device performance. Biomechanics are single-camera estimates. The combined score is an application-specific challenge score, not a validated clinical scale. See §14–§16.
-
----
-
-## 2. Application and Data Access
-
-**Application URL**
-https://aaron-chen-angus.github.io/SilverHYROX/
-
-**R Shiny Analytics Dashboard**
-https://intellicare.shinyapps.io/SilverHyroxDashboard/
-
-**Source Code Repository (GitHub)**
-https://github.com/aaron-chen-angus/SilverHYROX
-
-**Live Results Dataset (Google Sheet)**
-https://docs.google.com/spreadsheets/d/1P-09DEozBacsb7OGXcxDaReKPsnWeIlWjnaUUzjlMvE/
-
-The Live Results Google Sheet contains challenge results submitted from the deployed application. When a result is saved, the app POSTs a flattened result object to a Google Apps Script Web App, which appends one row to the sheet.
-
-**Submission is configurable, not mandatory.** Export is controlled by `CONFIG.googleSheetsWebhookUrl` in `config.js`. In the committed configuration this URL is populated, so saved results are auto-submitted in addition to being stored locally. If the value is empty (`''`), the app uses local storage only. The POST uses `fetch(..., { mode: 'no-cors' })`, so the browser cannot read the response — the app cannot confirm the write succeeded from the client side.
-
----
-
-## 3. System and Data Pipeline
-
-```
-Participant
-   │  (performs Wall Balls / Sled Pull facing a front-on camera)
-   ▼
-Mobile / Web Camera ─────────── getUserMedia() (rear camera, portrait ideal) — on-device
-   │  (raw frames, never stored/uploaded)
-   ▼
-MediaPipe Pose Landmarker ───── loaded from CDN, runs on-device (GPU/WASM)
-   │  (33 landmarks/frame; x,y,z,visibility, normalized)
-   ▼
-Landmark Processing ─────────── pose-engine.js
-   │  (5-frame moving-average smoothing; dominant-side selection; skeleton overlay)
-   ▼
-Exercise State Detection ────── sit-to-stand.js / seated-row.js
-   │  (calibration baseline; state machine + temporal persistence)
-   ▼
-Repetition Counting ─────────── per-station rep events + per-rep timings
-   ▼
-Metric Calculation ──────────── getResults(): reps, elapsed, avg/fastest/slowest rep,
-   │                              consistency (CV band), avgReach (row only)
-   ▼
-Station Results ─────────────── sitToStand{...}, seatedRow{...}
-   ▼
-Combined Results Object ─────── results.js buildSessionResult() (nested: participant + stations + totalScore + timestamp)
-   │
-   ├──► Local Storage (localStorage key: silverHyrox_results)        [always, on save]
-   │
-   └──► Google Apps Script Web App (flattened, fetch POST, no-cors)  [if webhook configured]
-              │
-              ▼
-        Google Sheet (Live Results Dataset)
-              │
-              ▼
-        Statistical Analysis / R / R Shiny (CSV/gviz or googlesheets4)
-```
-
-### Where each stage occurs
-Camera capture, MediaPipe inference, smoothing, side selection, state detection, rep counting, metric calculation, scoring, and local storage all run **in the browser on the participant's device**. Only the flattened numeric result (never video/images) leaves the device, and only if a webhook is configured.
-
-### Data classification
-
-| Category | Fields |
-|----------|--------|
-| **User-entered** | `nickname`, `gender`, `age` (participant setup) |
-| **Automatically generated metadata** | `timestamp`, `completed`/`manualStop` flags |
-| **CV-derived (per-frame, from MediaPipe)** | shoulder/hip Y (sit-to-stand), wrist X and torso length (seated row), dominant side |
-| **Station-specific calculated variables** | `reps`, `elapsedTime`, `averageRepTime`, `fastestRep`, `slowestRep`, `consistency`, `averageReach` (row) |
-| **Final derived performance score** | `totalScore = stsReps + rowReps` |
-| **Google Sheets exported fields** | 18 flattened fields (see §4) |
-
----
-
-## 4. Comprehensive Data Dictionary
-
-Two related structures exist in the code:
-
-1. **The stored session object** (`buildSessionResult()` in `results.js`) — a nested object saved to `localStorage` and passed into the export function.
-2. **The Google Sheets payload** (`flat` object in `sendToGoogleSheets()`) — a flattened 18-field object actually POSTed to the sheet.
-
-Numeric station metrics are produced by `getResults()` as **strings** via `.toFixed()` (e.g. `elapsedTime.toFixed(1)`, times `.toFixed(2)`, reach `.toFixed(2)`); `reps` and `totalScore` are true integers; `age` is user-entered. Landmark coordinates are normalized (0–1) with `y` increasing downward.
-
-### 4a. Google Sheets export payload (the 18 exported fields)
-
-| Field Name | Data Type | Unit / Format | Description | Source / Calculation |
-|------------|-----------|---------------|-------------|----------------------|
-| `timestamp` | DateTime | ISO 8601 string | When the result object was built | `new Date().toISOString()` |
-| `nickname` | String | free text | Participant nickname/ID | User-entered (setup) |
-| `gender` | Categorical | e.g. male/female/other (as entered) | Participant gender | User-entered |
-| `age` | Integer | years | Participant age | User-entered |
-| `totalScore` | Integer | reps (count) | Combined challenge score | `sitToStand.reps + seatedRow.reps` |
-| `stsReps` | Integer | reps (count) | Sit-to-Stand repetitions | Rep counter (STANDING→SEATED transitions); `0` if station missing |
-| `stsElapsed` | Numeric (string) | seconds (1 dp) | Sit-to-Stand elapsed time | `testElapsed/1000` → `.toFixed(1)`; `''` if missing |
-| `stsAvgRepTime` | Numeric (string) | seconds (2 dp) | Mean time per Sit-to-Stand rep | mean of per-rep durations → `.toFixed(2)`; `''` if missing |
-| `stsFastestRep` | Numeric (string) | seconds (2 dp) | Fastest Sit-to-Stand rep | `min(repTimes)/1000` → `.toFixed(2)` |
-| `stsSlowestRep` | Numeric (string) | seconds (2 dp) | Slowest Sit-to-Stand rep | `max(repTimes)/1000` → `.toFixed(2)` |
-| `stsConsistency` | Categorical | Excellent / Good / Variable / N/A | Sit-to-Stand rep-time consistency band | CV of rep times (see §5); `N/A` if < 3 reps |
-| `rowReps` | Integer | reps (count) | Seated Row repetitions | Rep counter (FORWARD→READY transitions); `0` if station missing |
-| `rowElapsed` | Numeric (string) | seconds (1 dp) | Seated Row elapsed time | `testElapsed/1000` → `.toFixed(1)`; `''` if missing |
-| `rowAvgRepTime` | Numeric (string) | seconds (2 dp) | Mean time per Seated Row rep | mean of per-rep durations → `.toFixed(2)` |
-| `rowFastestRep` | Numeric (string) | seconds (2 dp) | Fastest Seated Row rep | `min(repTimes)/1000` → `.toFixed(2)` |
-| `rowSlowestRep` | Numeric (string) | seconds (2 dp) | Slowest Seated Row rep | `max(repTimes)/1000` → `.toFixed(2)` |
-| `rowConsistency` | Categorical | Excellent / Good / Variable / N/A | Seated Row rep-time consistency band | CV of rep times (see §6); `N/A` if < 3 reps |
-| `rowAvgReach` | Numeric (string) | normalized ratio (2 dp) | Mean max forward reach per rep | mean of per-rep max wrist displacement ÷ torso length → `.toFixed(2)` |
-
-**Total exported fields: 18.**
-
-> Export note: any missing station falls back to `0` (reps/totalScore contribution) or `''` (string metrics) via `result.sitToStand?.reps || 0` etc. Empty strings will appear as blank cells in the sheet.
-
-### 4b. Fields present in the stored object but NOT in the export payload
-
-| Field (path) | Type | Notes |
-|--------------|------|-------|
-| `sitToStand.completed` | Boolean | Always `true` in `getResults()`; not exported |
-| `seatedRow.completed` | Boolean | Always `true` in `getResults()`; not exported |
-| `sitToStand.manualStop` / `seatedRow.manualStop` | Boolean | Computed in `getResults()` (`testElapsed < testDuration`) but **not included** in the stored `buildSessionResult` object and **not exported** |
-
-### 4c. Fields computed internally but never stored or exported
-
-| Value | Where | Notes |
-|-------|-------|-------|
-| Fitness profile (`lowerBody`, `upperBody`, `consistency` bands) | `ResultsManager.getFitnessProfile()` | Display-only, application-generated, non-clinical (thresholds in §7) |
-| Per-rep time arrays (`repTimes`) | station objects | Basis for avg/fastest/slowest/consistency; not persisted |
-| Per-rep reach array (`reachDistances`) | seated-row | Basis for `averageReach`; not persisted |
-| Dominant side (`left`/`right`) | pose-engine | Used for measurement; not stored |
-| Debug data (`debugData`) | stations | Live debug overlay only |
-
-### Data Dictionary Validation
-- The dictionary in §4a has been checked field-by-field against the actual Google Sheets payload: `sendToGoogleSheets()` builds the `flat` object with exactly these 18 keys and sends `JSON.stringify(flat)`. No other fields are transmitted.
-- **Variables calculated but not exported:** the fitness profile bands, `manualStop`, `completed`, and all per-rep arrays (see §4b/§4c).
-- **Variables exported but not otherwise surfaced in the UI/history in detail:** `stsFastestRep`, `stsSlowestRep`, `rowFastestRep`, `rowSlowestRep`, and `rowAvgReach` are exported to the sheet and warrant interpretation notes (see §5/§6).
-- **Field-name mismatches between payload and Google Sheet headers:** The Apps Script (§18) uses `sheet.appendRow([...])` mapping values **by explicit key** (`data.timestamp`, `data.nickname`, …) in a fixed column order, matching the header list in Row 1. It does **not** map by header text. Therefore column order in the sheet must match the Apps Script array order; the payload keys and the documented headers are consistent (18 fields, same names/order). If headers in Row 1 are reordered without editing the script, labels and values will misalign.
-
----
-
-## 5. Wall Balls (Station 1) Detection and Metrics
-
-> **Naming.** `sit-to-stand.js` / class `SitToStandStation` / state key `sitToStand` / result key `sitToStand` / export fields `sts*` are unchanged so history, the Google Sheet and the R dashboard keep working. In the UI this station is **30-Second Wall Balls**. Read `sts*` as "Wall Balls".
-
-### Movement
-Seated **facing the camera**, holding an imaginary ball at the chest → stand up while pushing the ball up → sit back down. **A rep counts each time the head rises from seated height to the vicinity of standing height.**
-
-### Calibration (3 visible steps)
-Each step is a large card ("STEP n OF 3") with a progress ring and a beep (plus an optional spoken prompt, `CONFIG.voicePrompts`).
-
-| Step | Prompt | Rule |
+| | Station 1: **Wall Balls** | Station 2: **Sled Pull** |
 |---|---|---|
-| 1 | **SIT BACK & HOLD STILL** with a visible 3-2-1 | Lasts at least 3.0 s. `seatedHeadY` and seated shoulder-mid y are the medians of the last 1.5 s. Extends (up to 8 s) until the head is seen in ≥ 60% of frames. |
-| 2 | **STAND UP TALL** | Stand is detected when `headY` rises ≥ 0.04 of frame height. Then 1.0 s is recorded and `standingHeadY` = 20th percentile of headY (the highest values). No stability requirement. Timeout 12 s: if a rise ≥ 0.04 was seen the highest point reached is used, otherwise RETRY. |
-| 3 | **SIT BACK DOWN** | Completes when the head is back in the seated band (or after 4 s). Then the 3-2-1-GO countdown starts. |
+| Movement | Seated, imaginary ball at the chest. Stand up while pushing the ball up, sit back down. | Seated, imaginary rope tied to a heavy sled. Pull it towards you hand over hand. |
+| What counts as 1 rep | Head rises from the participant's own calibrated seated height to about 65% of the way up to their calibrated standing height. | Each pull by the left hand and each pull by the right hand: the hand moves back toward the body and then forward again, whatever the range of motion. |
+| Duration | 30 s | 30 s |
+| Calibration | 3 guided steps (sit, stand, sit) | 1-second arms check, no pose calibration |
+| Camera | Front-facing, portrait, 1.5 to 2 m | Same position, nobody moves the phone |
 
-If `seated − standing` is below 0.04 the app shows "Stand up fully — make sure your head stays in view" with RETRY.
+`totalScore = Wall Balls reps + Sled Pull reps`.
 
-### Head signal
-`nose` when its visibility ≥ 0.4. Otherwise shoulder-mid y mapped into head space with the calibrated seated and standing shoulder positions. Otherwise the last value is held. Shoulder values are calibrated in parallel with head values, so a rep still counts if the head leaves the top of the frame.
+### 1.4 Design principles
+1. **Personal calibration, lenient counting.** Thresholds are measured on each participant rather than fixed, and the counting rules are deliberately tolerant so that genuine effort is counted.
+2. **Analysis is separated from counting.** Biomechanical metrics are reported only; they never gate a rep.
+3. **Local processing.** Pose estimation runs on the device. Video is never recorded or uploaded.
+4. **Backward-compatible data.** The original 18 exported fields are unchanged. New data are added as additional columns.
 
-### Counting (lenient)
-- `topLine = standingHeadY + 0.35 × range` (**reaching 65% of the way up counts**); `bottomLine = seatedHeadY − 0.30 × range` (re-arm once back in the lower 30% band).
-- `UNKNOWN → DOWN` when `headY ≥ bottomLine`. `DOWN → UP` when `headY ≤ topLine`: **rep counted on reaching UP** (persistence 100 ms, minimum interval 600 ms). `UP → DOWN` when `headY ≥ bottomLine`.
-- There is **no on-screen cue** for partial rises. They are logged for the report only.
-- **Auto-adapt, easier direction only:** after each counted rep the lines may blend toward the observed extremes (α 0.2). If 2 consecutive rises peak within 50% of range below the top line without reaching it, the standing line is lowered toward their mean peak (α 0.5). Total lowering is capped at 30% of the calibrated range, and the top line never rises above the calibrated standing height.
-- Live overlay: STAND (green) and SIT (cyan) dashed lines, a glowing head marker, and a right-edge height gauge that flashes on each count.
-
-### Exported metrics
-Unchanged: `reps`, `elapsedTime`, `averageRepTime`, `fastestRep`, `slowestRep`, `consistency` (CV bands 0.15 / 0.30).
+### 1.5 Operator-visible features
+Portrait stream negotiation, FIT/FILL and WIDE camera controls, a lenient positional check with a live checklist, a guided calibration, a 3-2-1-GO countdown, a live HUD (timer ring, repetition counter, Wall Balls height gauge, Sled Pull L/R meters), a minimal interstitial between stations, a printable and downloadable Performance Report, and a Google Sheets Dashboard.
 
 ---
 
-## 6. Sled Pull (Station 2) Detection and Metrics
+## 2. Release history
 
-> **Naming.** `seated-row.js` / class `SeatedRowStation` / state key `seatedRow` / export fields `row*` are unchanged. Read `row*` as "Sled Pull". `rowAvgReach` = mean per-pull peak forward depth (world metres, shoulder→wrist) ÷ world torso length (0 if depth is unavailable).
+| Version | Summary |
+|---|---|
+| 1.0.0 | Side-on Sit-to-Stand and Seated Row. Moving-average smoothing. Results to localStorage and Google Sheets (18 fields). |
+| 1.1.0 | Wall Balls and Sled Pull (side-on). Video/canvas coordinate mapping fixed, One-Euro filtering, single-subject lock, positional check, biomechanics panel, TRON UI. |
+| 1.2.0 | **Front-facing** setup for both stations. Head-height counting calibrated per participant. Two-sided Sled Pull. 3D-landmark biomechanics. End-of-challenge Performance Report with charts, insights, print and JSON export. |
+| 1.3.0 | Portrait camera stream negotiation. Three-step visible Wall Balls calibration with lenient counting (65% of the way up). Calibration-free Sled Pull with independent per-hand counting. Debug frame log. |
+| 1.4.0 | **Google Sheets extension**: 69 additional columns (app version and biomechanics). Apps Script webhook that preserves columns A to R. New **Dashboard** tab. Reference list and manual rewritten. |
 
-### Rule
-**Every pull by the LEFT hand = 1 rep. Every pull by the RIGHT hand = 1 rep.** A pull is the hand moving back toward the body and then forward again, **regardless of range of motion**. There is no alternation requirement and no "both hands together" rejection: both hands pulling together = 2 reps. `reps` = L + R.
+Names retained for backward compatibility: file names `sit-to-stand.js` (Wall Balls) and `seated-row.js` (Sled Pull); state keys `sitToStand` / `seatedRow`; export prefixes `sts*` (Wall Balls) and `row*` (Sled Pull).
 
-### Arms check (replaces calibration)
-"Sit facing the camera — show both arms (shoulders, elbows, hands)". It passes when both shoulders, elbows and wrists have visibility ≥ 0.5 in ≥ 70% of frames over 1.0 s, with a green tick on each detected joint. After 6 s it proceeds anyway with a small warning. No pose is required. The check only records the shoulder width (`SW`, px), the biomechanics scale and the world torso length.
-
-### Motion signal (self-normalising, per hand)
-Each frame, four raw cues where **larger = more pulled back**:
-
-| Cue | Formula | Weight | Min range |
-|---|---|---|---|
-| `c1` upper-arm length | 2D dist(shoulder, elbow) / SW | 0.35 | 0.08 |
-| `c2` wrist depth | −(world shoulder.z − wrist.z) | 0.25 | 0.04 m |
-| `c3` hand size | −(2D hand size / SW) | 0.20 | 0.03 |
-| `c4` wrist drop | (wrist.y − shoulder.y) / SW | 0.20 | 0.08 |
-
-Each cue is rescaled `(c − min)/(max − min)` over the last 2.5 s and takes part only if its range is large enough and its landmarks have visibility ≥ 0.35. `p` = weighted mean of the participating cues (weights renormalised), One-Euro filtered. If no cue participates the hand is idle: `p` is held and nothing counts.
-
-### Per-hand counter (hysteresis)
-`ARMED` → when `p ≥ 0.60` for ≥ 50 ms **and** movement is visible → **COUNT 1 pull**, state `BACK`. `BACK` → when `p ≤ 0.40` for ≥ 50 ms → `ARMED` (reset forward). Minimum 300 ms between counts per hand.
-The movement gate is deliberately small: over the rolling window the wrist moved ≥ 0.08 × SW, or wrist depth changed ≥ 0.03 m, or upper-arm length changed ≥ 0.06 × SW.
-
-### Live HUD
-Big total, `L ▸ n | R ▸ n` (the counter flashes on each count), L/R meters showing `1 − p` (forward = full) with ticks at the two thresholds, wrist markers green while ARMED and coral while BACK.
+> **Comparability warning.** The movements and counting rules changed between releases. Counts from v1.0, v1.1, v1.2 and v1.3+ are **not directly comparable**. Filter by the `appVersion` column (blank = legacy) before analysing.
 
 ---
 
-## 6A. Camera Setup, Overlay Accuracy and Positional Check
+## 3. System architecture
 
-### Setup (both stations, same position, nobody moves the phone)
+### 3.1 Data pipeline
+
+```
+Participant (seated, facing the camera)
+      │
+      ▼
+Phone / tablet camera ── getUserMedia (rear camera, portrait negotiated) ── on-device only
+      │  raw frames, never stored or uploaded
+      ▼
+MediaPipe Tasks Vision PoseLandmarker (VIDEO mode, 2 poses, GPU/WASM, "lite" or "full")
+      │  33 image landmarks (normalised x, y, z, visibility) + 33 world landmarks (metres)
+      ▼
+pose-engine.js: frame-synchronised processing
+      │  subject lock · One-Euro filtering · contain/cover coordinate mapping · skeleton overlay
+      ▼
+Station logic (sit-to-stand.js / seated-row.js)
+      │  calibration · state machines · repetition counting · live HUD
+      ▼
+biomech.js: per-frame samples → per-rep and per-session metrics
+      │
+      ├──► Station results {reps, elapsed, timing, consistency}  ──► results.js
+      │                                                              ├─► localStorage  silverHyrox_results
+      │                                                              └─► Google Sheets (18 base fields + biomech columns)
+      └──► Biomechanics summary ──► Performance Report (screen / print / JSON)
+                                    └─► localStorage silverHyrox_biomech_v2
+Google Sheet ──► Apps Script (doPost, Dashboard) ──► Dashboard tab / R / R Shiny
+```
+
+### 3.2 Modules
+
+| File | Responsibility |
+|---|---|
+| `index.html` | Entry point. Loads scripts in order with `?v=` cache-busters. |
+| `config.js` | All thresholds, durations, model variant, positional-check limits, insight thresholds, webhook URL. |
+| `pose-engine.js` | `OneEuroFilter`, `LandmarkSmoother`, `PoseEngine` (model, portrait stream negotiation, WIDE, coordinate mapping, subject lock, drawing), `PositionChecker`, `PoseUtils`. |
+| `biomech.js` | `BioMath`, `WallBallsBiomech`, `SledPullBiomech`, `BiomechStore`, `BiomechExport` (flat Sheets columns), `BiomechInsights`, `BiomechView` (HTML and canvas charts). |
+| `sit-to-stand.js` | `SitToStandStation`: Wall Balls calibration and counting. |
+| `seated-row.js` | `SeatedRowStation`: Sled Pull arms check and counting. |
+| `results.js` | Session object, localStorage history, fitness profile, Google Sheets payload. |
+| `app.js` | UI controller (ES module): screens, live session, report, modals. |
+| `styles.css` | TRON theme, responsive layout, print stylesheet. |
+| `apps-script/Code.gs` | Google Apps Script: webhook, header management, Dashboard builder. |
+| `assets/` | Station icons and home-page cover image. |
+
+Scripts are loaded in this order: `config.js`, `pose-engine.js`, `biomech.js`, `sit-to-stand.js`, `seated-row.js`, `results.js`, then `app.js` (module). The first six are plain scripts that expose globals.
+
+### 3.3 Where processing happens
+Camera capture, pose inference, filtering, counting, biomechanics and the report all run in the browser on the participant's device. Only the flat numeric result (§11) leaves the device, and only when a webhook URL is configured.
+
+---
+
+## 4. Deployment and setup
+
+### 4.1 Browser and device requirements
+A modern browser with WebGL/GPU and WebAssembly (Chrome 90+, Safari 15+, Edge 90+), a camera, and **HTTPS or localhost** (required for camera access). A mid-range phone is sufficient with the `lite` model (≥ 20 fps target).
+
+### 4.2 GitHub Pages
+Push the repository contents. Settings, Pages, Deploy from branch, `main`, root. All paths are relative and there is no build step. Every script and stylesheet URL carries `?v=<version>` so a new release bypasses cached files.
+
+### 4.3 Running locally
+```bash
+python -m http.server 8000      # or: npx serve .
+```
+Open `http://localhost:8000` on the same machine (camera access is allowed on localhost).
+
+### 4.4 Camera placement (both stations; nobody moves the phone)
+
 ```
         participant, seated, FACING the camera
                     [chair, centred]
@@ -277,622 +172,619 @@ Big total, `L ▸ n | R ▸ n` (the counter flashes on each count), L/R meters s
                   [ phone, UPRIGHT (portrait) ]
          0.6 – 1.0 m off the floor, tilted to show the whole body
 ```
-- Station 1 needs head-to-feet in frame while **standing**. Station 2 needs head, both arms and hands.
-- Front-facing needs far less floor space than a side-on setup, and no space is needed in front of or beside the chair.
-- **WIDE pill:** restarts the stream on the ultra-wide back camera (iOS Safari) or applies minimum zoom (Android). Hidden if unavailable. **FIT / FILL pill** (default FIT = `object-fit: contain`) is saved in `silverHyrox_settings` (`fitMode`).
+Station 1 needs the head and feet in frame while **standing**. Station 2 needs the head, both arms and both hands. A front-facing setup needs far less floor space than a side-on setup.
 
-### Portrait stream negotiation (v1.3)
-Browsers sometimes return a landscape 16:9 picture on a portrait phone, which leaves a thin strip with black bars. `_openBestStream()` tries a list of constraint sets in order (9:16 ideal → exact 9:16 → 1080×1920 → swapped 1280×720 → 3:4 → 4:3), accepts the first stream whose orientation matches the screen, otherwise falls back to the tallest picture seen (5 s cap). WIDE uses the same routine. If only landscape is available a warn-only tip appears: "Your camera only provides a landscape picture — step back a little, tap WIDE, or turn the phone sideways." A landscape stream is accepted when the device itself is landscape.
-On the first START tap the app requests fullscreen and a portrait orientation lock (Android; iOS ignores both). If the phone is rotated while positioning, the stream is re-negotiated (debounced 500 ms), never during calibration or the test.
+### 4.5 Release checklist
+1. Update `CONFIG.app.version` and the `?v=` strings in `index.html`.
+2. Commit and push; confirm the footer shows the new version.
+3. If the export schema changed, update `apps-script/Code.gs` and create a **new deployment version** (§12.5).
 
-### Overlay accuracy (unchanged since v1.1)
-`syncCanvas()` / `toScreen()` mapping for contain/cover, detection and drawing in the same `requestVideoFrameCallback`, One-Euro filtering of image and world landmarks, and a single-subject lock (`numPoses = 2`, nearest hip-midpoint).
+---
 
-### Positional check ("Face the camera")
-START is enabled when all *block* checks pass in ≥ 70% of frames over a rolling 1.0 s window (with hysteresis). **Start anyway** appears after 6 s. Uses both sides of the body.
+## 5. Participant and operator protocol
+
+1. **Details.** Name or nickname, gender, age. Optional, device-only: body weight (kg), height (cm), chair seat height (cm, default 45). These optional values enable power in watts and an equation-based power estimate, are kept in memory and in the on-device biomechanics store, and are **never sent to Google Sheets**.
+2. **Safety check.** Stable chair with a backrest and no armrests, non-slip surface, clear space, camera operator clear of the exercise area.
+3. **Instructions** for the selected station.
+4. **Camera and positional check** (§5.1).
+5. **Calibration** (§7.2 or §8.2) and **3-2-1-GO** countdown.
+6. **30-second test.** The operator can press STOP (recorded as a manual stop).
+7. **Interstitial** after station 1: rep count only (L and R for Sled Pull), buttons NEXT, Redo, Dashboard.
+8. **Performance Report** after both stations (§10.3), then SAVE RESULTS.
+
+Stations may be done in either order. Each can be redone from the dashboard or interstitial.
+
+### 5.1 Positional check ("Face the camera")
+Evaluated on the locked subject every frame. A checklist shows each item and one guidance message. START is enabled when all *block* checks pass in at least 70% of frames over a rolling 1.0 s window (with hysteresis). **Start anyway** appears after 6 s.
 
 | Check | Wall Balls | Sled Pull | Type |
 |---|---|---|---|
-| Person detected (locked subject) | ✔ | ✔ | block |
-| Key landmarks (vis > 0.5) | nose, both shoulders, both hips, both knees (ankles optional) | both shoulders, elbows and wrists (hips optional) | block |
-| Size | nose → lowest visible ankle/knee = 0.25–0.75 of frame height | nose → hip-mid ≥ 0.15 | block |
-| Headroom (seated nose.y) | ≥ 0.18 | ≥ 0.08 | block |
-| Centred (hip-mid x) | 0.15–0.85 | 0.15–0.85 | block |
-| Facing camera (shoulder width px / torso px) | ≥ 0.40 | ≥ 0.40 | warn |
+| Person detected | ✔ | ✔ | block |
+| Key landmarks (visibility > 0.5) | nose, both shoulders, both hips, both knees (ankles optional) | both shoulders, elbows, wrists (hips optional) | block |
+| Size | nose to lowest visible ankle/knee = 0.25 to 0.75 of frame height | nose to hip-mid ≥ 0.15 | block |
+| Headroom (seated nose y) | ≥ 0.18 | ≥ 0.08 | block |
+| Centred (hip-mid x) | 0.15 to 0.85 | 0.15 to 0.85 | block |
+| Facing camera (shoulder width / torso length, px) | ≥ 0.40 | ≥ 0.40 | warn |
 | Portrait picture | landscape-stream tip | landscape-stream tip | warn |
-| Lighting (mean visibility) | ≥ 0.6 | ≥ 0.6 | warn |
+| Lighting (mean landmark visibility) | ≥ 0.6 | ≥ 0.6 | warn |
 
-### Debug mode and frame log
-`#debug` (or triple-tap the title) shows the stream (`stream 720×1280 portrait (attempt 1)` or `fallback landscape 1280×720`), positional checks and live station values. With debug on, each station also records a per-frame log (≤ 30 Hz): Wall Balls: t, phase, headY, shoulderY, source (nose/shoulder), topLine, bottomLine, state, reps; Sled Pull: t and, per hand, c1–c4 raw, n1–n4, p, state, count. The station interstitial then shows **Download frame log (CSV)** so thresholds can be tuned from real recordings.
-
----
-
-## 6B. Biomechanics and the Performance Report (UI only)
-
-Detailed analysis is shown **only once, after both stations**, as the **PERFORMANCE REPORT**. After station 1 only the rep count (and L/R for Sled Pull) is shown. The report offers **SAVE RESULTS**, **PRINT / SAVE PDF** (print stylesheet, charts as images), **DOWNLOAD DATA (JSON)** and **NEW CHALLENGE**.
-
-**Storage.** Biomechanics are stored only in localStorage key `silverHyrox_biomech_v2` (`{ timestamp, wallBalls, sledPull, anthropometrics }`, per-frame traces downsampled to 15 Hz). They are never added to the existing result records or the Sheets payload. History "Delete all" also clears the biomech keys. Optional **body weight, height and chair seat height** (Participant Details) are used on this device for watts and the equation estimate and are kept in memory and in the biomech store only.
-
-**Scale.** `mPerPx` = mean of the median `worldShoulderWidth / pxShoulderWidth` and `worldHipWidth / pxHipWidth` over the seated calibration (Wall Balls) or arms check (Sled Pull).
-
-**Confidence.** A per-rep metric is greyed with ⓘ if the landmarks it uses had visibility < 0.5 in > 30% of that rep's frames.
-
-### Wall Balls (per rep)
-Rise/lower/cycle time; rise completeness % (100% = calibrated standing height); sit depth %; head and hip-mid displacement (m); mean/peak rise velocity; **mean and peak rise power** `0.9·m·g·Δh/t_rise` and `0.9·m·g·v_peak` (W, or W/kg); 3D **knee and hip ROM** (L/R); **trunk forward lean**; **knee FPPA** (L/R, + = inward); trunk lateral lean; weight shift and standing sway (cm); smoothness (velocity peaks).
-Session: mean/best/CV, fatigue index (first 3 vs last 3, ≥ 6 reps), reps per 10 s, L/R symmetry (knee, hip, FPPA), partial rises, rhythm CV, and the **equation-based mean power** `0.9·m·g·(0.5·height − chairHeight) / ((30 / reps)·0.5)` (Alcazar et al., 2018, adapted to the 30 s test; needs weight and height).
-
-### Sled Pull (per counted pull, L/R)
-Pull and reset time; 3D hand path, depth and vertical excursion; **pull amplitude** (peak-to-peak wrist travel, m); mean/peak pull velocity (power proxy; with `virtualResistanceN` set also `P = F·v` and work `F·path`); 3D elbow ROM; shoulder (trunk-to-upper-arm) ROM; trunk rotation (shoulder-line yaw); trunk lateral lean. These are **reported only and never gate counting**.
-Session: pulls L/R, **hand alternation (info)** = share of consecutive pulls by opposite hands, cadence, rhythm CV, L→R vs R→L timing symmetry, symmetry indices (count, path, velocity, elbow, shoulder), fatigue index (velocity and path), pulls per 10 s. The hand-position timeline plots `1 − p` for L/R with count markers.
-
-### Key insights
-Up to 6 rule-based plain-language bullets, thresholds in `CONFIG.insights`. No diagnostic language.
-
-**Limitations.** Single-camera estimates; world-landmark depth is approximate; fitness feedback only, not clinical assessment. A collapsible glossary in the report defines every metric.
+A dashed target box is drawn on the video. All limits are in `CONFIG.positioning`.
 
 ---
 
-## 7. Final Scoring and Performance Metrics
+## 6. Computer-vision pipeline
 
-### Combined challenge score
+### 6.1 Pose estimation
+MediaPipe Tasks Vision `0.10.18` (WASM from jsDelivr) runs the BlazePose-family PoseLandmarker (Bazarevsky et al., 2020) in `VIDEO` mode with `numPoses = 2` and detection, presence and tracking confidence 0.60. `modelVariant: 'lite'` (default) favours speed; `'full'` improves arm accuracy at lower frame rate. Each frame yields 33 **image landmarks** (normalised x, y; relative z; visibility) and 33 **world landmarks** (metres, origin at the hip midpoint, approximate depth).
+
+### 6.2 Portrait stream negotiation
+Browsers sometimes return a landscape 16:9 picture on a portrait phone, which leaves a thin strip with black bars and crops the head when standing. `_openBestStream()` tries, in order: 9:16 ideal, exact 9:16, 1080×1920, swapped 1280×720 (some Android builds read width/height in sensor orientation), 3:4, and finally 4:3 (taller than 16:9). It accepts the first stream whose orientation matches the screen and otherwise falls back to the tallest picture seen (5 s cap). WIDE uses the same routine. If only landscape is available a warn-only tip is shown. On the first START tap the app requests fullscreen and a portrait lock (Android; iOS ignores both). If the phone is rotated while positioning, the stream is renegotiated after 500 ms, never during calibration or a test.
+
+### 6.3 Coordinate mapping and overlay accuracy
+The canvas is sized to the container times `devicePixelRatio`. `syncCanvas()` computes the exact transform from normalised video coordinates to screen pixels for `contain` and `cover` fits, and `toScreen()` is the only path used for drawing. The CSS `object-fit` and the mapping are set by one function, so they cannot disagree. Detection and drawing occur inside the same `requestVideoFrameCallback`, so the overlay is always drawn on the frame it was computed from.
+
+### 6.4 Temporal filtering
+A **One-Euro filter** (Casiez et al., 2012) is applied per landmark and axis to image and world landmarks (`minCutoff 1.2`, `beta 0.08`, `dCutoff 1.0`). The filter has a speed-adaptive cut-off, so it removes jitter at rest without adding lag during fast movement. Image coordinates are filtered in pixel units and world coordinates in millimetres so that `beta` responds to real speed.
+
+### 6.5 Single-subject lock
+At calibration start the pose with the largest bounding box nearest the frame centre is locked. On each later frame the pose whose hip-midpoint is nearest the locked subject's last hip-midpoint is used (maximum jump 0.30 of the frame). Other people are ignored. Loss of the subject for longer than 750 ms shows "Tracking lost — stay in frame".
+
+### 6.6 Metric scale
+The metres-per-pixel scale `mPerPx` is the mean of the median `worldShoulderWidth / pixelShoulderWidth` and `worldHipWidth / pixelHipWidth` measured during the seated calibration (Wall Balls) or arms check (Sled Pull). Both widths lie in the frontal plane facing the camera. If world landmarks are unavailable a nominal fallback is used and the report flags the scale as estimated.
+
+### 6.7 Geometry conventions
+- 2D lengths and angles are computed in **pixel space** (`x·videoWidth`, `y·videoHeight`) so the 9:16 aspect ratio does not distort them.
+- 3D angles use world landmarks.
+- Image y increases downward, so **standing = smaller head y**.
+
+---
+
+## 7. Station 1: Wall Balls
+
+### 7.1 Principle
+A rep is the head rising from seated height to the vicinity of standing height. Both heights are measured on the participant. There is no arms-up gate and no joint-angle gate, so counting is robust to arm style and body size.
+
+### 7.2 Calibration (three visible steps)
+Each step is a large card ("STEP n OF 3") with a progress ring, a beep and an optional spoken prompt (`CONFIG.voicePrompts`).
+
+| Step | Prompt | Rule |
+|---|---|---|
+| 1 | **SIT BACK & HOLD STILL** with a visible 3-2-1 | At least 3.0 s. `seatedHeadY` and seated shoulder-mid y are the medians of the last 1.5 s. Extends to 8 s until the head is detected in ≥ 60% of frames. |
+| 2 | **STAND UP TALL** | Stand detected when head y rises ≥ 0.04 of frame height. Then 1.0 s is recorded and `standingHeadY` is the 20th percentile of head y (the highest values). No stability requirement. Timeout 12 s: if a rise ≥ 0.04 was seen the highest point reached is used, otherwise RETRY. |
+| 3 | **SIT BACK DOWN** | Completes when the head is back in the seated band (or after 4 s). |
+
+If `seated − standing < 0.04` the app shows "Stand up fully — make sure your head stays in view" with RETRY.
+
+### 7.3 Head signal
+`nose.y` when nose visibility ≥ 0.4. Otherwise shoulder-mid y is mapped into head space using the calibrated seated and standing shoulder positions: `headEq = seatedHead − (seatedSh − sh) · (range / (seatedSh − standingSh))`. Otherwise the last value is held. A rep therefore still counts if the head leaves the top of the frame.
+
+### 7.4 Counting
+With `range = seatedHeadY − standingHeadY`:
+- `topLine = standingHeadY + 0.35 · range` (65% of the way up counts)
+- `bottomLine = seatedHeadY − 0.30 · range` (re-arm in the lower 30% band)
+
+State machine (persistence 100 ms, minimum 600 ms between reps): `UNKNOWN → DOWN` (head ≥ bottomLine) `→ UP` (head ≤ topLine, **rep counted**) `→ DOWN` (head ≥ bottomLine).
+
+Partial rises are logged for the report only; there is no on-screen cue.
+
+**Adaptation in the easier direction only.** After each counted rep the seated and standing lines may blend toward the observed extremes (α 0.2). If two consecutive rises peak within 50% of the range below `topLine` without reaching it, the standing line is lowered toward their mean peak (α 0.5). Total lowering is capped at 30% of the calibrated range and the top line never rises above the calibrated standing height.
+
+### 7.5 Live feedback
+STAND (green) and SIT (cyan) dashed lines, a glowing head marker, and a right-edge height gauge that flashes on each count.
+
+---
+
+## 8. Station 2: Sled Pull
+
+### 8.1 Rule
+Every pull by the left hand counts 1 and every pull by the right hand counts 1. A pull is the hand moving back toward the body and then forward again, regardless of range of motion. There is no alternation requirement and no rejection of simultaneous pulls (both hands together = 2 reps).
+
+### 8.2 Arms check (replaces calibration)
+"Sit facing the camera: show both arms (shoulders, elbows, hands)." Passes when both shoulders, elbows and wrists have visibility ≥ 0.5 in ≥ 70% of frames over 1.0 s, with a green tick on each detected joint. After 6 s it proceeds with a warning. No pose is required. The check only records shoulder width in pixels (`SW`), the biomechanics scale and the world torso length.
+
+### 8.3 Self-normalising motion signal
+For each hand, four raw cues are computed each frame where **larger = more pulled back**:
+
+| Cue | Formula | Weight | Min range |
+|---|---|---|---|
+| `c1` upper-arm length | 2D distance (shoulder, elbow) / SW | 0.35 | 0.08 |
+| `c2` wrist depth | −(world shoulder.z − world wrist.z) | 0.25 | 0.04 m |
+| `c3` hand size | −(2D hand size / SW), hand size = wrist→index + wrist→pinky | 0.20 | 0.03 |
+| `c4` wrist drop | (wrist.y − shoulder.y) / SW | 0.20 | 0.08 |
+
+Front-on, an arm pointing at the camera is foreshortened (short upper arm), the hand is larger and nearer, and the wrist is high. Pulled back, the elbow drops beside the torso, the hand recedes and the wrist drops. Each cue is rescaled `n = (c − min)/(max − min)` over the last 2.5 s and participates only if its range is large enough and its landmarks have visibility ≥ 0.35. `p` is the weighted mean of the participating cues (weights renormalised) after One-Euro filtering. If no cue participates the hand is idle: `p` is held and nothing counts.
+
+### 8.4 Per-hand counter (hysteresis)
 ```
-totalScore = sitToStand.reps + seatedRow.reps
+ARMED  --( p ≥ 0.60 for ≥ 50 ms, with visible movement )-->  COUNT 1 pull, state = BACK
+BACK   --( p ≤ 0.40 for ≥ 50 ms )-->                          ARMED   (reset forward)
 ```
-(`buildSessionResult()` in `results.js`; missing station contributes 0.) This is an **application-specific challenge score** — a simple sum of two repetition counts on different movements/scales. It is **not** a validated clinical scale (see §14).
+A minimum of 300 ms separates counts for the same hand. The **movement gate** is deliberately small: within the rolling window the wrist moved ≥ 0.08·SW, or wrist depth changed ≥ 0.03 m, or upper-arm length changed ≥ 0.06·SW. This stops a resting hand that is only jittering from counting. `repCount = L + R`; repetition time is the interval between consecutive counts of either hand.
 
-### Subsidiary metrics
-Per station: `elapsedTime`, `averageRepTime`, `fastestRep`, `slowestRep`, `consistency`, and (Seated Row) `averageReach`. All are exported (§4a) except the internal per-rep arrays.
-
-### Application-generated fitness profile (display-only, NOT exported, NOT clinical)
-`ResultsManager.getFitnessProfile()` derives three descriptive bands. These thresholds are engineering defaults with **no clinical validation** and are not written to the sheet:
-
-| Profile field | Bands (from code) |
-|---------------|-------------------|
-| `lowerBody` | `stsReps ≥ 14` → Strong; `≥ 10` → Good; else Developing |
-| `upperBody` | `rowReps ≥ 22` → Strong; `≥ 16` → Good; else Developing |
-| `consistency` | both stations `Excellent` → Strong; neither `Variable` → Good; else Developing |
-
-### Age comparison / normative values / leaderboard
-`config.js` contains an `ageBands` structure that is **empty by design** (`sitToStand: []`, `seatedRow: []`) with an explicit code comment: *do NOT fabricate normative values*. Therefore the app performs **no age-normative comparison** and stores **no leaderboard value**. Any leaderboard/age comparison would be a future downstream (e.g. R Shiny) feature, not part of the current app.
-
-> **No clinical validation is claimed.** The `totalScore`, consistency bands, and fitness-profile labels are application-generated indicators only.
+### 8.5 Live HUD
+Big total, `L ▸ n | R ▸ n` (the counter flashes on each count), L/R meters showing `1 − p` (forward = full) with ticks at the thresholds, wrist markers green while ARMED and coral while BACK.
 
 ---
 
-## 8. Statistical Analysis Opportunities
+## 9. Biomechanical analysis
 
-All suggestions use only the 18 exported fields (§4a). Note the exported time/consistency/reach values arrive as **strings** and must be coerced to numeric in analysis; `consistency` fields are categorical; `reach` is a normalized ratio (not a physical distance).
+All metrics are **single-camera estimates**, reported only, and never used to gate counting. A per-rep metric is flagged **low confidence** (greyed with ⓘ) if the landmarks it uses had visibility below 0.5 in more than 30% of that rep's frames.
 
-### 8.1 Descriptive Statistics
+### 9.1 Wall Balls: per-rep metrics
 
-| Analysis | Field(s) |
-|----------|----------|
-| Number of participants / sessions | row count (`timestamp`) |
-| Age distribution | `age` |
-| Gender distribution | `gender` |
-| Mean / median Sit-to-Stand reps | `stsReps` |
-| SD / IQR / min / max of STS reps | `stsReps` |
-| Mean / median Seated Row reps | `rowReps` |
-| Total-score distribution | `totalScore` |
-| Mean rep time (per station) | `stsAvgRepTime`, `rowAvgRepTime` |
-| Fastest / slowest rep | `stsFastestRep`, `stsSlowestRep`, `rowFastestRep`, `rowSlowestRep` |
-| Consistency-band frequencies | `stsConsistency`, `rowConsistency` |
-| Reach distribution | `rowAvgReach` |
+| Metric | Definition |
+|---|---|
+| Rise, lower and cycle time (s) | Rise: hip leaves the seated zone to peak head height. Lower: peak to return. |
+| Rise completeness (%) | `(seatedHead − minHead) / range · 100` relative to the calibrated standing height. |
+| Sit depth (%) | How low the head returned relative to calibrated seated height. |
+| Head displacement (m) | Head y excursion × `mPerPx`. |
+| Hip rise Δh (m) | Range of hip-mid y during the rise × `mPerPx` (centre-of-mass proxy). |
+| Mean and peak rise velocity (m/s) | `Δh / t_rise`; peak = central-difference maximum of upward hip velocity. |
+| **Mean and peak rise power** | `0.9 · m · g · Δh / t_rise` and `0.9 · m · g · v_peak`, stored per kg (W/kg); watts shown only if body weight was entered. The factor 0.9 excludes shank and foot mass. |
+| **Knee and hip ROM (°), L/R** | Range of the 3D hip-knee-ankle and shoulder-hip-knee angles within the rep. |
+| Trunk forward lean (°) | Largest 3D angle of the shoulder-mid to hip-mid line from vertical during the rise. |
+| **Knee FPPA (°), L/R** | Frontal plane projection angle: deviation of the knee from the hip-ankle line at peak knee flexion. **Positive = knee inward (valgus tendency).** Assumes un-mirrored video (participant's left limb on the image right). |
+| Trunk lateral lean (°) | Largest tilt of the shoulder line from horizontal. |
+| Weight shift and standing sway (cm) | Sideways drift of the hip midpoint relative to the ankles during the rise; sideways range of the hip midpoint while standing. |
+| Smoothness | Number of upward-velocity peaks in the rise (1 = one smooth push, > 2 = hesitant). |
 
-Report central tendency and spread for continuous fields; frequencies/proportions for `gender` and the two consistency fields.
+**Session values.** Mean, best and CV for each metric; **fatigue index** `(mean of first 3 reps − mean of last 3) / first 3 × 100` for power and velocity (needs ≥ 6 reps; positive = decline); rhythm CV of inter-rep intervals; reps per 10 s window; partial-rise count; L/R symmetry indices for knee ROM, hip ROM and FPPA `|L − R| / ((L + R)/2) × 100` (lower = more symmetrical).
 
-### 8.2 Group Comparisons
-Available grouping variables: `gender`, age groups derived from `age`, consistency bands.
+**Equation-based mean power (optional).** If body weight and height were entered, the sit-to-stand power equation of Alcazar et al. (2018) adapted to the 30 s test is shown for comparison: `0.9 · m · g · (0.5 · height − chairHeight) / ((30 / reps) · 0.5)`.
 
-| Comparison | Outcome | Suggested test |
-|------------|---------|----------------|
-| STS reps by age group | `stsReps` | One-way ANOVA (if normal) or Kruskal–Wallis |
-| Row reps by age group | `rowReps` | ANOVA / Kruskal–Wallis |
-| Total score by age group | `totalScore` | ANOVA / Kruskal–Wallis |
-| Male vs female (any rep/score) | `stsReps`/`rowReps`/`totalScore` | Independent t-test or Mann–Whitney U |
-| Consistency band × gender | `stsConsistency`, `gender` | Chi-square test of association |
+### 9.2 Sled Pull: per-pull metrics
 
-Use t-test/ANOVA when normality and roughly equal variances hold (rep counts are often skewed/discrete, so verify); otherwise Mann–Whitney U / Kruskal–Wallis. Use chi-square for two categorical variables (expected counts ≥ 5).
+| Metric | Definition |
+|---|---|
+| Pull and reset time (s) | Pull: last time the signal was in the forward zone to the count. Reset: count to the next forward state. |
+| Hand path (m) | 3D wrist path length relative to the shoulder during the pull. |
+| Depth and vertical excursion (m) | Forward range (world z) and height range of the wrist. |
+| **Pull amplitude (m)** | Peak-to-peak wrist travel: the largest 3D distance from the start position. |
+| Mean and peak pull velocity (m/s) | Path / pull time; maximum 3D wrist speed relative to the shoulder. With no real load, **velocity is the power proxy**. |
+| Elbow and shoulder ROM (°) | Range of the 3D elbow angle and of the angle at the shoulder between the trunk and the upper arm. |
+| Trunk rotation (°) | Range of the shoulder-line yaw from the world depth of the left versus right shoulder. |
+| Trunk lateral lean (°) | Tilt range of the shoulder line. |
+| Power and work (optional) | If `CONFIG.sledPull.virtualResistanceN` is set: `P = F · v_mean` and `W = F · path`. |
 
-### 8.3 Within-Participant Station Comparison
-`stsReps` and `rowReps` are on **different scales/difficulty** (see §14/§15) and should **not** be compared as raw values. Appropriate approaches:
-- **Standardize first** (z-scores within each station across the sample), then compare standardized station performance within a participant.
-- Examine each **station's contribution to `totalScore`** (`stsReps/totalScore`, `rowReps/totalScore`).
-- Only use paired tests on comparable, standardized metrics — not raw STS vs row counts.
+**Session values.** Pulls L and R; **hand alternation (info)** = share of consecutive pulls made by opposite hands (informational only, never affects counting); cadence (pulls/min); rhythm CV; L→R versus R→L timing symmetry; symmetry indices for count, path, velocity, elbow and shoulder ROM; velocity and path fatigue; pulls per 10 s window.
 
-### 8.4 Correlation and Association Analysis
-
-| Relationship | Fields | Method |
-|--------------|--------|--------|
-| Age vs STS reps | `age`, `stsReps` | Pearson (if linear/normal) or Spearman |
-| Age vs Row reps | `age`, `rowReps` | Spearman (counts often non-normal) |
-| Age vs total score | `age`, `totalScore` | Pearson/Spearman |
-| STS reps vs Row reps | `stsReps`, `rowReps` | Spearman |
-| Total score vs consistency | `totalScore`, `stsConsistency`/`rowConsistency` | Rank-based / Kruskal–Wallis (consistency is categorical) |
-| Reach vs Row reps | `rowAvgReach`, `rowReps` | Pearson/Spearman |
-| Avg rep time vs reps | `stsAvgRepTime`↔`stsReps` (and row) | Spearman (mechanically related — interpret cautiously) |
-
-Use Pearson when both variables are continuous, linear, and normal; Spearman otherwise. **Correlation ≠ causation.** Note `averageRepTime` and `reps` are mechanically linked within a fixed 30 s window.
-
-### 8.5 Regression Analysis
-With adequate sample size (≈ 10–15 observations per predictor):
-- **Linear / multiple linear regression** for continuous outcomes, e.g.
-  `totalScore ~ age + gender` or `stsReps ~ age + gender + stsAvgRepTime`.
-- Consider **Poisson/negative-binomial** models since `reps`/`totalScore` are counts (a "generalized model only where justified"). Use only real exported fields as predictors.
-- Avoid using `averageRepTime` and `reps` together as independent predictors of each other (mechanical dependence).
-
-### 8.6 Repeated Measures / Longitudinal Analysis
-The app has **no persistent participant ID** — only a free-text `nickname` plus `timestamp`. If (and only if) nicknames are reliably unique and reused, repeated sessions can be linked to suggest:
-- **Change scores / percent change** between sessions (e.g. Δ`totalScore`).
-- **Paired t-test / Wilcoxon signed-rank** across two sessions.
-- **Repeated-measures ANOVA** or **linear mixed-effects models** (random intercept per nickname) for ≥ 3 sessions.
-
-Assumptions/minimums: reliable participant linkage, sufficient repeats per person, and awareness that nickname collisions/typos undermine linkage (see §16). Without a robust ID, treat sessions as independent.
-
-### 8.7 Reliability / Consistency Analysis
-- **Coefficient of variation** of rep times is already computed per station (banded into `consistency`); the raw per-rep arrays are **not exported**, so external CV must be recomputed only if those arrays are added to the export.
-- **Within-session rep variability** can be approximated from exported `fastest`/`slowest`/`average` rep times (range and spread), acknowledging this is coarse.
-- **ICC** requires repeated measurements under a defined design and reliable participant linkage; do not report ICC unless both are satisfied. Do not fabricate reliability claims.
-
-### 8.8 Data Quality and Assumption Checking
-Check for: missing data (blank exported strings when a station is absent), invalid ages (out of plausible range), duplicate submissions (same `nickname` + near-identical `timestamp`), manually stopped sessions (elapsed < 30 s — see §15/§16), incomplete stations (`reps = 0` and/or blank metrics), tracking loss (implausibly low reps), outliers/implausibly high rep counts, distribution shape and normality (Shapiro–Wilk/Q–Q), heteroscedasticity, small sample sizes, multiple-testing inflation (Bonferroni/BH), and non-independence from repeated nicknames (use mixed models).
+### 9.3 Key insights
+Up to six rule-based plain-language statements are generated from the session (for example fatigue, knee-alignment asymmetry, hand-path asymmetry). Thresholds are in `CONFIG.insights`. The wording is descriptive, not diagnostic.
 
 ---
 
-## 9. Recommended Data Visualisations
+## 10. Scoring, fitness profile and the Performance Report
 
-All use real exported field names (§4a). Coerce string metrics to numeric first.
+### 10.1 Total score
+`totalScore = sitToStand.reps + seatedRow.reps` (Wall Balls plus Sled Pull). An application-specific challenge score, **not a validated clinical scale**.
 
-| Visualisation | Variables / Fields | Chart Type | Purpose / Interpretation |
-|---------------|--------------------|------------|--------------------------|
-| Participant age distribution | `age` | Histogram | Sample composition |
-| Sit-to-Stand reps distribution | `stsReps` | Histogram / bar | Spread of lower-body endurance |
-| Seated Row reps distribution | `rowReps` | Histogram / bar | Spread of upper-body endurance |
-| Total-score distribution | `totalScore` | Histogram | Distribution of combined challenge score |
-| STS vs Row reps | `stsReps` (x), `rowReps` (y) | Scatter (optional colour by `gender`) | Relationship between stations |
-| Total score by age group | age group (from `age`), `totalScore` | Boxplot | How score varies with age |
-| Station performance by gender | `gender`, `stsReps`/`rowReps` | Grouped boxplot/bar | Sex differences in each station |
-| Rep-time consistency | `stsConsistency`/`rowConsistency` | Bar (counts) | Frequency of Excellent/Good/Variable |
-| Avg rep time distribution | `stsAvgRepTime`, `rowAvgRepTime` | Histogram | Tempo distribution per station |
-| Fastest/slowest rep spread | `*FastestRep`, `*SlowestRep` | Boxplot / dumbbell | Within-participant tempo range |
-| Reach distribution | `rowAvgReach` | Histogram | Row amplitude spread |
-| Age vs total score | `age` (x), `totalScore` (y) | Scatter + trend line | Association of age and performance |
-| Reach vs Row reps | `rowAvgReach` (x), `rowReps` (y) | Scatter | Does larger reach relate to more reps? |
-| Participant-level station profile | one nickname's metrics | Small-multiples / radar | Individual snapshot |
-| Leaderboard | `nickname`, `totalScore` | Ranked bar / table | Engagement ranking (top scores) |
-| Repeated assessment / score over time | `timestamp` (x), `totalScore` (y), group by `nickname` | Line chart | Change across sessions (if IDs reliable) |
+### 10.2 Application-generated fitness profile (display only, non-clinical)
+`ResultsManager.getFitnessProfile()` derives three descriptive bands. The thresholds are engineering defaults carried over from v1.0 and have **not** been recalibrated for the v1.3 counting rules, so they should be treated as placeholders.
 
-For scatterplots: **x** = explanatory field, **y** = outcome (`totalScore`/`reps`); optional grouping by `gender` or age group (colour). Grouped boxplots put the categorical field on x and the continuous outcome on y.
+| Dimension | Bands |
+|---|---|
+| Lower-body | `stsReps ≥ 14` Strong; `≥ 10` Good; else Developing |
+| Upper-body | `rowReps ≥ 22` Strong; `≥ 16` Good; else Developing |
+| Consistency | both stations `Excellent` → Strong; neither `Variable` → Good; else Developing |
 
-### Future R Shiny dashboard (recommendation)
-The visualisations above map naturally onto the dashboard tabs proposed in §12. All are **recommendations for future analytics development**, not current app features.
+`config.js` keeps `ageBands` empty by design: no normative values are fabricated.
+
+### 10.3 Performance Report
+Shown only after both stations. Sections: summary (total score, per-station reps, profile, date and participant); key insights; Wall Balls analysis (KPI tiles, head-height trace with STAND/SIT lines and rep markers, per-rep power bars with trend, reps per 10 s, per-rep table); Sled Pull analysis (KPI tiles, L/R hand-position timeline with count markers, per-pull path and velocity charts, per-pull table); metric definitions and limitations. Actions: SAVE RESULTS, PRINT / SAVE PDF (print stylesheet, charts as images), DOWNLOAD DATA (JSON), NEW CHALLENGE.
 
 ---
 
-## 10. Direct Integration with R
+## 11. Data model and data dictionary
 
-Live Sheet ID:
+### 11.1 Stored objects
+
+| Store | Key | Content |
+|---|---|---|
+| localStorage | `silverHyrox_results` | Array of session objects (`participant`, `sitToStand`, `seatedRow`, `totalScore`, `timestamp`). |
+| localStorage | `silverHyrox_settings` | `soundEnabled`, `fitMode`. |
+| localStorage | `silverHyrox_biomech_v2` | Array of `{ timestamp, wallBalls, sledPull, anthropometrics }` biomechanics summaries (traces downsampled to 15 Hz). Legacy `silverHyrox_biomech_v1` is left untouched; History "Delete all" clears both. |
+| Google Sheet | first tab | One row per saved session: 18 base columns (A to R) + 69 extension columns (S onward). |
+
+### 11.2 Base columns A to R (unchanged since v1.0)
+
+| Col | Field | Type | Unit / format | Definition |
+|---|---|---|---|---|
+| A | `timestamp` | datetime | ISO 8601 UTC | When the result object was built. |
+| B | `nickname` | text | | Participant nickname or ID. |
+| C | `gender` | category | male / female / other / prefer_not_to_say | As entered. |
+| D | `age` | integer | years | As entered. |
+| E | `totalScore` | integer | reps | Wall Balls reps + Sled Pull reps. |
+| F | `stsReps` | integer | reps | **Wall Balls** repetitions. |
+| G | `stsElapsed` | number | s | Wall Balls elapsed time (~30 unless stopped early). |
+| H | `stsAvgRepTime` | number | s | Mean interval between counted reps. |
+| I | `stsFastestRep` | number | s | Shortest interval. |
+| J | `stsSlowestRep` | number | s | Longest interval. |
+| K | `stsConsistency` | category | Excellent / Good / Variable / N/A | CV of rep times: < 0.15, < 0.30, else; N/A if < 3 reps. |
+| L | `rowReps` | integer | reps | **Sled Pull** repetitions (left + right pulls). |
+| M | `rowElapsed` | number | s | Sled Pull elapsed time. |
+| N | `rowAvgRepTime` | number | s | Mean interval between consecutive counted pulls (either hand). |
+| O | `rowFastestRep` | number | s | Shortest interval. |
+| P | `rowSlowestRep` | number | s | Longest interval. |
+| Q | `rowConsistency` | category | as K | CV band of pull intervals. |
+| R | `rowAvgReach` | number | × torso length | Mean per-pull peak forward depth (world metres, shoulder→wrist) ÷ world torso length. 0 if depth unavailable. |
+
+### 11.3 Extension columns S onward (v1.4.0)
+Blank for rows saved by older app versions. Percentages are 0 to 100. "L" and "R" are the participant's left and right sides. Fatigue values are positive for a decline.
+
+**General**
+
+| Field | Unit | Definition |
+|---|---|---|
+| `appVersion` | text | App version that produced the row. Blank = legacy. |
+| `schemaVersion` | int | Payload schema version (3). |
+| `modelVariant` | text | `lite` or `full`. |
+| `wbScaleMPerPx`, `spScaleMPerPx` | m/px | Metric scale used for each station (§6.6). |
+
+**Wall Balls (`wb*`)**
+
+| Field | Unit | Definition |
+|---|---|---|
+| `wbPartial` | count | Rises past 50% that did not count. |
+| `wbCompletenessPct` | % | Mean rise completeness (100 = calibrated standing height). |
+| `wbSitDepthPct` | % | Mean sit depth (100 = calibrated seated height). |
+| `wbRiseTimeS`, `wbLowerTimeS`, `wbCycleTimeS` | s | Mean rise, lower and total cycle time. |
+| `wbHeadDispM`, `wbHipRiseM` | m | Mean head displacement and hip-mid rise Δh. |
+| `wbRiseVelMps`, `wbPeakVelMps` | m/s | Mean and peak rise velocity (mean over reps). |
+| `wbPowerMeanWkg`, `wbPowerBestWkg`, `wbPowerPeakWkg` | W/kg | Mean rise power; best single-rep mean power; mean peak power. |
+| `wbKneeRomL/R`, `wbHipRomL/R` | ° | Mean 3D knee and hip range of motion. |
+| `wbTrunkLeanDeg`, `wbTrunkLatDeg` | ° | Mean trunk forward lean and lateral tilt. |
+| `wbFppaL/R` | ° | Mean knee FPPA (+ = inward). |
+| `wbShiftCm`, `wbSwayCm` | cm | Mean weight shift and standing sway. |
+| `wbSmoothPeaks` | count | Mean velocity peaks per rise. |
+| `wbFatiguePowerPct`, `wbFatigueVelPct` | % | Fatigue index (first 3 vs last 3 reps). Blank if < 6 reps. |
+| `wbRhythmCvPct` | % | CV of inter-rep intervals. |
+| `wbSymKneePct`, `wbSymHipPct`, `wbSymFppaPct` | % | L/R symmetry indices. |
+| `wbReps0to10`, `wbReps10to20`, `wbReps20to30` | count | Reps in each 10 s window. |
+| `wbEquationPowerW` | W | Equation-based mean power; blank unless body weight and height were entered. |
+
+**Sled Pull (`sp*`)**
+
+| Field | Unit | Definition |
+|---|---|---|
+| `spPullsL`, `spPullsR` | count | Counted pulls per hand (sum = `rowReps`). |
+| `spAlternationPct` | % | Share of consecutive pulls by opposite hands (informational). |
+| `spPullTimeS`, `spResetTimeS` | s | Mean pull and reset time. |
+| `spPathM`, `spDepthExcM`, `spVertExcM`, `spAmplitudeM` | m | Mean hand path, depth excursion, vertical excursion, pull amplitude. |
+| `spVelMps`, `spPeakVelMps` | m/s | Mean and peak pull velocity. |
+| `spElbowRomL/R`, `spShoRomL/R` | ° | Mean elbow and shoulder range of motion per hand. |
+| `spTrunkRotDeg`, `spTrunkLatDeg` | ° | Mean trunk rotation and lateral tilt. |
+| `spCadencePpm` | pulls/min | Pulls divided by elapsed time. |
+| `spRhythmCvPct`, `spTimingSymPct` | % | CV of inter-pull intervals; L→R vs R→L timing symmetry. |
+| `spSymCountPct`, `spSymPathPct`, `spSymVelPct`, `spSymElbowPct`, `spSymShoPct` | % | L/R symmetry indices. |
+| `spFatigueVelPct`, `spFatiguePathPct` | % | Fatigue index for velocity and path (≥ 6 pulls). |
+| `spPulls0to10`, `spPulls10to20`, `spPulls20to30` | count | Pulls in each 10 s window. |
+
+### 11.4 Never exported
+Body weight, height and chair height; video or images; raw landmarks; per-frame traces; the fitness-profile labels; `manualStop` (use elapsed time as a proxy).
+
+---
+
+## 12. Google Sheets integration and Apps Script
+
+### 12.1 Architecture
 ```
-1P-09DEozBacsb7OGXcxDaReKPsnWeIlWjnaUUzjlMvE
+Silver HYROX (browser) → fetch POST (no-cors, JSON) → Apps Script Web App (doPost) → append row → refresh Dashboard tab
 ```
+`results.js` builds the 18 base keys and merges the flat biomechanics object from `BiomechExport.flatten()`. The base keys are applied last so they can never be overridden. Because `mode: 'no-cors'` is required for Apps Script from a browser, the client cannot read the response.
 
-### Method A: Google Sheets CSV / GViz (public sheet)
+### 12.2 What the v1.4 script does
+- Keeps columns **A to R exactly as before** (same order, same defaults).
+- Adds columns **S onward** and writes a header only into **empty** header cells; existing headers are never changed.
+- Finds the data tab **by name** (not `getActiveSheet()`), so adding a Dashboard tab cannot misdirect rows. Leave `HYROX.DATA_SHEET_NAME` empty to use the first tab.
+- Takes a script lock so simultaneous saves cannot interleave.
+- Builds and refreshes the **Dashboard** tab. A dashboard error can never make a save fail.
 
+### 12.3 Installing or updating the script
+1. Open the results sheet. **Extensions, Apps Script.**
+2. Replace the editor contents with `apps-script/Code.gs` from this repository. **Save.**
+3. If your data tab is not the first tab, set `HYROX.DATA_SHEET_NAME` at the top of the script.
+4. Select **`addMissingColumns`**, click **Run**, and authorise when prompted. Row 1 now has all 87 headers.
+5. Select **`buildDashboard`**, click **Run**. A **Dashboard** tab appears directly after the data tab and a hidden `Dash_Calc` helper tab is created.
+6. Reload the spreadsheet. A **Silver HYROX** menu appears.
+
+### 12.4 Making the web app use the new code (required)
+A web app serves the code of the **deployed version**, not the saved draft.
+1. **Deploy, Manage deployments.**
+2. Click the pencil (edit) on the existing Web app deployment.
+3. **Version: New version.** Click **Deploy.**
+4. The `/exec` URL is unchanged, so `CONFIG.googleSheetsWebhookUrl` needs no change.
+
+(First-time deployment: Deploy, New deployment, Web app, Execute as **Me**, Who has access **Anyone**.)
+
+### 12.5 Verification
+1. **Script self-test.** Run `testAppendSampleRow`. A `TEST_SESSION` row appears with every column populated and the Dashboard refreshes. Delete the row afterwards.
+2. **Endpoint.** Open the `/exec` URL in a browser; it should read "Silver HYROX webhook is active (v1.4.0)".
+3. **End-to-end.** Complete both stations in the app and press SAVE RESULTS. A new row should appear within a few seconds with `appVersion = 1.4.0` and filled `wb*` / `sp*` columns.
+4. **Executions log.** In Apps Script, Executions shows each `doPost` run; failures show the error text.
+
+### 12.6 Compatibility notes
+- **R Shiny and other readers.** They read the **first tab**. The Dashboard tab is deliberately placed after the data tab. Existing readers see 18 original columns plus extra columns; code that selects columns by name is unaffected.
+- **Old rows** keep blank extension cells.
+- **Column order matters.** `EXT_COLS` in `Code.gs` and `BIOMECH_EXPORT_KEYS` in `biomech.js` must stay in the same order. To add a metric, append to both lists, run `addMissingColumns`, and deploy a new version.
+- **Timestamps.** Sheets may convert the ISO string to a date-time. The dashboard accepts both.
+
+---
+
+## 13. Analytics dashboard (Dashboard tab)
+
+The **Dashboard** tab is built by Apps Script and recomputes after every saved row, when a filter cell is edited, and from **Silver HYROX, Refresh dashboard**. Calculations are performed in script (not cell formulas) and written to the hidden `Dash_Calc` tab, from which the native Sheets charts read. Charts are rebuilt on each refresh so their ranges always match the filtered data.
+
+### 13.1 Filters (row 6)
+From date, To date, Gender, Age band (`<65`, `65-74`, `75-84`, `85+`, `Unknown`), Participant, **App version** (use this to separate legacy v1.0 to v1.3 data from v1.4 data; blank version is shown as `legacy`).
+
+### 13.2 KPI tiles
+Sessions; participants; mean total score (SD, median); Wall Balls and Sled Pull mean reps (best, SD); best total score and who; mean rise power (W/kg); knee ROM L/R; mean pull velocity (peak); pull cadence (L and R means); rise-power fatigue; hand alternation (info).
+
+### 13.3 Charts
+
+| Section | Charts |
+|---|---|
+| Performance overview | Total-score histogram · mean reps by age band · mean reps by gender · mean score over time · age vs total score (linear trend, R²) · Wall Balls vs Sled Pull reps (trend) |
+| Wall Balls biomechanics | Rise power vs reps (trend) · rise power by age band · joint ROM and knee alignment L vs R · rise-power fatigue histogram · reps per 10 s (both stations) · L/R symmetry indices |
+| Sled Pull biomechanics | Pulls by hand and age band · pull velocity vs pulls (trend) · elbow and shoulder ROM L vs R · cadence histogram |
+| Cohort and quality | Fitness-profile distribution (stacked) · rep-time consistency bands · sessions per day · pull-velocity fatigue histogram |
+
+### 13.4 Statistical tables
+- **Descriptive statistics** (n, mean, SD, median, min, P25, P75, max) for 27 variables.
+- **Pearson correlations** for 12 pre-specified pairs with n, r, r² and a strength label (negligible < 0.1, weak < 0.3, moderate < 0.5, strong < 0.7, very strong). Pairs with n < 10 are flagged.
+- **Leaderboard**: top 10 sessions by total score.
+- **Selected participant vs cohort**: participant mean, cohort mean, difference and percentile rank (cohort = all sessions that match the other filters).
+- **Data quality**: sessions with biomechanics data, missing age, zero-rep stations, possible duplicate saves (same name within 2 minutes) and sessions by app version.
+
+### 13.5 Limits and good practice
+- Native Sheets charts and a few thousand rows refresh in seconds. Very large sheets (tens of thousands of rows) should be archived by year.
+- The participant drop-down lists up to 480 names.
+- Correlations are descriptive and unadjusted; see §14 for appropriate inference.
+- Do not type into the Dashboard tab other than the filter cells; the script overwrites it on refresh.
+
+---
+
+## 14. Statistical analysis guidance
+
+Coerce text-typed numbers to numeric. Fields: `stsConsistency` / `rowConsistency` are categorical; counts are discrete; times are seconds.
+
+**Descriptives.** Mean/SD or median/IQR depending on distribution; frequencies for gender and consistency bands.
+
+**Group comparisons.** Reps by age group: one-way ANOVA or Kruskal–Wallis. Two groups: t-test or Mann–Whitney U. Categorical association: χ² (expected counts ≥ 5). Rep counts are often skewed, so check assumptions.
+
+**Station comparison.** Wall Balls and Sled Pull reps are on different scales; standardise (z-scores) before comparing within a participant.
+
+**Correlation.** Pearson for linear continuous pairs, Spearman otherwise. Average rep time and reps are mechanically related within a fixed 30 s window.
+
+**Regression.** Linear models for continuous outcomes (for example `wbPowerMeanWkg ~ age + gender`); Poisson or negative-binomial models for counts; about 10 to 15 observations per predictor.
+
+**Repeated measures.** There is no stable participant ID, only a free-text `nickname`. Link sessions only if nicknames are reliably unique. Then use change scores, paired tests or linear mixed-effects models (random intercept per participant). Account for **learning effects**.
+
+**Reliability.** Test–retest reliability needs repeated sessions under standard conditions and reliable linkage (ICC, SEM, minimal detectable change). Do not state reliability that has not been measured (§19).
+
+**Version control of data.** Always stratify or filter by `appVersion`. Biomechanics columns exist only from v1.4.0.
+
+**Multiplicity.** Correct for multiple comparisons (Holm or Benjamini–Hochberg) when many metrics are tested.
+
+---
+
+## 15. R and R Shiny integration
+
+Live Sheet ID: `1P-09DEozBacsb7OGXcxDaReKPsnWeIlWjnaUUzjlMvE`. Readers using the default tab receive the **data tab** (the Dashboard is placed after it).
+
+### 15.1 CSV / GViz (public sheet)
 ```r
 library(readr)
-
 silver_data <- read_csv(
   "https://docs.google.com/spreadsheets/d/1P-09DEozBacsb7OGXcxDaReKPsnWeIlWjnaUUzjlMvE/gviz/tq?tqx=out:csv"
 )
-
-head(silver_data)
-str(silver_data)
-summary(silver_data)
 ```
+Works when the sheet is shared as "Anyone with the link can view". Add `&sheet=<tab name>` to select a tab explicitly.
 
-Works when the sheet is shared as "Anyone with the link can view".
-
-### Method B: googlesheets4
-
+### 15.2 googlesheets4
 ```r
 library(googlesheets4)
-
-gs4_deauth()   # public sheet — no login needed
-
-silver_data <- read_sheet(
-  "https://docs.google.com/spreadsheets/d/1P-09DEozBacsb7OGXcxDaReKPsnWeIlWjnaUUzjlMvE/"
-)
+gs4_deauth()   # public sheet; for a private sheet use gs4_auth()
+silver_data <- read_sheet("https://docs.google.com/spreadsheets/d/1P-09DEozBacsb7OGXcxDaReKPsnWeIlWjnaUUzjlMvE/",
+                          sheet = 1)
 ```
 
-**Authentication:** If the sheet is private, remove `gs4_deauth()` and use `gs4_auth()` (OAuth) or a service-account token (`gs4_auth(path = "service-account.json")`), sharing the sheet with that account.
-
-> R column names will match the sheet Row-1 headers, which should equal the 18 exported field names: `timestamp`, `nickname`, `gender`, `age`, `totalScore`, `stsReps`, `stsElapsed`, `stsAvgRepTime`, `stsFastestRep`, `stsSlowestRep`, `stsConsistency`, `rowReps`, `rowElapsed`, `rowAvgRepTime`, `rowFastestRep`, `rowSlowestRep`, `rowConsistency`, `rowAvgReach`. Several are text and need `as.numeric()`.
-
----
-
-## 11. R Shiny Integration
-
-> **Deployed dashboard:** https://intellicare.shinyapps.io/SilverHyroxDashboard/ · **Source (`SilverHYROX_Dashboard.R`) in repo:** https://github.com/aaron-chen-angus/SilverHYROX
-
-GitHub does **not** need to be an intermediate data repository. Recommended pipeline:
-
-```
-Silver HYROX → Google Sheets → R Shiny → Data Cleaning → Statistical Analysis → Interactive Visualisations
-```
-
-### Live-refresh data source
-
+### 15.3 Example analyses with the new columns
 ```r
-silver_data <- reactive({
-  invalidateLater(60000, session)   # refresh every 60 s
-  readr::read_csv(
-    "https://docs.google.com/spreadsheets/d/1P-09DEozBacsb7OGXcxDaReKPsnWeIlWjnaUUzjlMvE/gviz/tq?tqx=out:csv",
-    show_col_types = FALSE
-  )
-})
+library(dplyr); library(ggplot2)
+d <- silver_data |>
+  mutate(across(c(age, totalScore, stsReps, rowReps, starts_with("wb"), starts_with("sp")), ~ suppressWarnings(as.numeric(.x)))) |>
+  filter(appVersion == "1.4.0")
+
+ggplot(d, aes(stsReps, wbPowerMeanWkg)) + geom_point() + geom_smooth(method = "lm") +
+  labs(x = "Wall Balls reps", y = "Mean rise power (W/kg)")
+
+ggplot(d, aes(spPullsL, spPullsR)) + geom_abline(slope = 1, linetype = 2) + geom_point() +
+  labs(x = "Left pulls", y = "Right pulls")
 ```
 
-### Example ggplot2 outputs (real field names)
-
-```r
-library(ggplot2)
-
-# Age vs total score
-output$scorePlot <- renderPlot({
-  df <- silver_data()
-  ggplot(df, aes(x = age, y = totalScore)) +
-    geom_point() +
-    geom_smooth(method = "lm") +
-    labs(x = "Age (years)", y = "Total score (STS + Row reps)")
-})
-
-# Sit-to-Stand vs Seated Row reps
-output$stationPlot <- renderPlot({
-  df <- silver_data()
-  ggplot(df, aes(x = stsReps, y = rowReps, colour = gender)) +
-    geom_point()
-})
-
-# Total score by gender
-output$genderPlot <- renderPlot({
-  df <- silver_data()
-  ggplot(df, aes(x = gender, y = totalScore)) + geom_boxplot()
-})
-```
-
-**Roles:** Use **GitHub** for source control, app code, R Shiny code, and documentation; use **Google Sheets** as the live data source read directly by Shiny at runtime.
+### 15.4 Existing Shiny dashboard
+The deployed Shiny app (`SilverHYROX_Dashboard.R`) was written for the 18 original fields and continues to work. The Google Sheets **Dashboard** tab now covers the same ground and the biomechanics. Retaining Shiny is optional (for example for mixed models or exports).
 
 ---
 
-## 12. Suggested R Shiny Dashboard Architecture
+## 16. Configuration and tuning reference
 
-> Conceptual design for **future analytics development**, built on the 18 exported fields. Not part of the current Silver HYROX app.
-
-**TAB 1 — Overview**
-- Total participants/sessions (`timestamp` count)
-- Mean total score (`totalScore`)
-- Mean Sit-to-Stand reps (`stsReps`), mean Seated Row reps (`rowReps`)
-- Key distributions (`totalScore`, `age`)
-
-**TAB 2 — Station Performance**
-- Sit-to-Stand analysis (`stsReps`, `stsAvgRepTime`, `stsConsistency`)
-- Seated Row analysis (`rowReps`, `rowAvgRepTime`, `rowConsistency`, `rowAvgReach`)
-- Station comparisons (standardized — see §8.3)
-
-**TAB 3 — Participant Profile**
-- Select `nickname`
-- Station metrics + combined score
-- Repeated sessions over `timestamp` (if IDs reliable)
-
-**TAB 4 — Movement Quality**
-- Rep consistency (`stsConsistency`, `rowConsistency`)
-- Rep-time spread (`*FastestRep`, `*SlowestRep`, `*AvgRepTime`)
-- Reach (`rowAvgReach`)
-- (Standing-extension / torso-lean / symmetry are **not** available in the data — see §5/§6)
-
-**TAB 5 — Population Analysis**
-- Age-group comparisons, gender comparisons, distributions
-
-**TAB 6 — Statistical Analysis**
-- Descriptive statistics, correlations, selected group comparisons (§8)
-
-**TAB 7 — Live Data Explorer**
-- Interactive, filterable table of the live Google Sheet (all 18 fields)
-
----
-
-## 13. Key Scientific References Supporting Silver HYROX
-
-Peer-reviewed journal articles, APA 7th edition, each verified against its source. Descriptions were rephrased for compliance with licensing restrictions. These references support the **underlying constructs and assessment approaches**; they do **not** validate the Silver HYROX application itself (see §14).
-
-### 30-Second Chair Stand / Sit-to-Stand
-- Jones, C. J., Rikli, R. E., & Beam, W. C. (1999). A 30-s chair-stand test as a measure of lower body strength in community-residing older adults. *Research Quarterly for Exercise and Sport, 70*(2), 113–119. https://doi.org/10.1080/02701367.1999.10608028
-  *Relevance:* The originating validation of the 30-second chair-stand as a lower-body strength/endurance measure — the construct the Sit-to-Stand station is based on.
-### Functional Fitness in Older Adults
-- Rikli, R. E., & Jones, C. J. (1999). Development and validation of a functional fitness test for community-residing older adults. *Journal of Aging and Physical Activity, 7*(2), 129–161. https://doi.org/10.1123/japa.7.2.129
-  *Relevance:* Defines and validates the Senior Fitness Test battery (including chair stand), grounding the app's functional-fitness framing.
-- Rikli, R. E., & Jones, C. J. (2013). Development and validation of criterion-referenced clinically relevant fitness standards for maintaining physical independence in later years. *The Gerontologist, 53*(2), 255–267. https://doi.org/10.1093/geront/gns071
-  *Relevance:* Provides criterion-referenced standards linking functional-fitness performance to physical independence — context for interpreting older-adult performance (note: not directly applied as thresholds in the app; §14).
-
-### Lower-Limb Functional Strength and Mobility
-- Bohannon, R. W. (2015). Muscle strength: Clinical and prognostic value of hand-grip dynamometry. *Current Opinion in Clinical Nutrition and Metabolic Care, 18*(5), 465–470. https://doi.org/10.1097/MCO.0000000000000202
-  *Relevance:* Situates simple strength/functional measures within prognostic assessment of older adults, supporting the value of accessible functional tests.
-
-### Upper-Body / Functional Movement Endurance
-- Rikli, R. E., & Jones, C. J. (1999). Functional fitness normative scores for community-residing older adults, ages 60–94. *Journal of Aging and Physical Activity, 7*(2), 162–181. https://doi.org/10.1123/japa.7.2.162
-  *Relevance:* Establishes normative functional-fitness scores (including upper-body arm-curl endurance), the closest validated analogue to a 30-second upper-body endurance count; informs why the Seated Row is framed as a *custom* upper-body endurance task rather than a validated protocol (§14).
-
-### Computer Vision / Pose Estimation for Exercise Assessment
-- Dill, S., Ahmadi, A., Grimmer, M., Haufe, D., Rohr, M., Zhao, Y., Sharbafi, M., & Hoog Antink, C. (2024). Accuracy evaluation of 3D pose reconstruction algorithms through stereo camera information fusion for physical exercises with MediaPipe Pose. *Sensors, 24*(23), 7772. https://doi.org/10.3390/s24237772
-  *Relevance:* Evaluates MediaPipe Pose accuracy for physical-exercise movements, supporting feasibility while quantifying the accuracy limits that motivate the app's measurement caveats (§15).
-- Needham, L., Evans, M., Cosker, D. P., Wade, L., McGuigan, P. M., Bilzon, J. L., & Colyer, S. L. (2021). The accuracy of several pose estimation methods for 3D joint centre localisation. *Scientific Reports, 11*, 20673. https://doi.org/10.1038/s41598-021-00212-x
-  *Relevance:* Quantifies markerless pose-estimation joint-localisation error versus marker-based motion capture, informing the camera/landmark accuracy limitations in §15.
-
----
-
-## 14. Important Scientific Considerations
-
-Distinguish carefully between the following:
-
-- **Validated 30-second Chair Stand Test protocol** (Jones, Rikli & Beam, 1999): performed with arms folded across the chest, standardized chair height, counting full stands in 30 s, with published reliability and normative data.
-- **Silver HYROX Sit-to-Stand implementation:** counts a full stand-and-sit **cycle** (STANDING→SEATED) via shoulder/hip vertical rise, with **no** knee-angle, torso-angle, chair-height, or arms-crossed enforcement in code (the config values for these are unused — §5). A "rep" here is a movement cycle detected by landmark displacement, which is **not guaranteed to equal** a protocol-compliant chair stand. **Do not transfer published chair-stand normative thresholds directly** to this app's counts unless equivalence is established.
-- **Silver HYROX Seated Row station:** a **custom functional-movement / endurance challenge** based purely on horizontal wrist excursion. No directly validated comparable protocol is claimed; the closest validated analogue is the Senior Fitness Test arm-curl endurance item, which is a different movement. Treat Seated Row reps as an app-specific endurance count.
-- **Combined total score** (`stsReps + rowReps`): an **application-specific challenge score** summing two different movements on different scales. It is **not** a validated clinical scale and should not be interpreted as one.
-
-Results should be interpreted as **functional-performance / engagement data**, not a medical diagnosis. Published normative values generally use different protocols and populations and should not be applied to this app without verification.
-
----
-
-## 15. Scientific and Measurement Limitations
-
-- **Camera dependence:** accuracy depends on a stable, front-on camera view; camera angle, height, and movement all affect landmark positions.
-- **Lighting & clothing:** low light, loose clothing, or busy backgrounds reduce landmark confidence.
-- **Occlusion:** furniture, arms crossing the torso, or a second person can occlude landmarks; Sled Pull drops a position cue when its landmarks are hidden and ignores frames where no cue is usable.
-- **Chair positioning:** chair height/placement is not standardized or enforced, affecting the Sit-to-Stand movement and detection.
-- **Landmark confidence:** MediaPipe visibility varies; only smoothed positions are used, but low-confidence frames can still influence counts.
-- **State classification:** seated/standing (and forward/return) are classified from displacement thresholds, not biomechanical criteria; partial or unusual movements may be missed or miscounted.
-- **Differing station difficulty:** Sit-to-Stand and Seated Row differ in effort, range, and typical rep rates, so their counts are **not directly comparable** and the total score weights them equally by construction.
-- **Mobility variation:** participants with different mobility levels may trigger thresholds differently; thresholds are engineering defaults requiring tuning.
-- **Not a validated clinical scale:** the total score and derived bands are app-generated.
-- **Learning/familiarisation:** repeated measurements may improve through practice, not true fitness change.
-- **Consistency statistic:** the CV uses a population SD (÷n) and requires ≥ 3 reps, so short/low-rep sessions yield `N/A`.
-
-Interpret all outputs as functional-performance indicators for fitness/engagement, not diagnosis.
-
----
-
-## 16. Data Quality Considerations
-
-Based on the implementation and export payload:
-
-- **Incomplete stations:** a skipped/failed station contributes `0` reps and blank (`''`) string metrics; `totalScore` still computes from whatever exists. Filter or flag these.
-- **Manual stopping:** the operator can stop before 30 s; `stsElapsed`/`rowElapsed` < 30 indicates an early stop. The internal `manualStop` flag is **not exported**, so use elapsed time as the proxy.
-- **Tracking loss:** frames without valid dominant-side landmarks are skipped while the timer runs, which can depress rep counts; implausibly low reps with full elapsed time may indicate tracking issues.
-- **Invalid pose confidence:** low-visibility sessions may still record counts; treat outliers cautiously.
-- **Duplicate submissions:** the `no-cors` POST cannot confirm success, so reloads/retries could create duplicate rows; de-duplicate on `nickname` + near-identical `timestamp`.
-- **Repeated sessions / no stable ID:** only free-text `nickname` links sessions; typos/collisions break linkage (see §8.6).
-- **Implausibly high rep counts:** the lenient Seated Row detector can over-count small repetitive hand movements; screen for physiologically unlikely `rowReps`.
-- **Zero scores:** `totalScore = 0` (both stations 0) usually means no valid movement detected or a mis-set-up session.
-- **Missing participant info:** `nickname`/`gender` may be blank; validate before grouping.
-- **Timestamps:** ISO 8601 UTC strings; convert to local time/date consistently.
-- **Interrupted browser sessions:** results are only written on save; an interrupted session may never reach the sheet or localStorage.
-- **Unit consistency:** coerce string metrics to numeric; keep `rowAvgReach` (normalized ratio) separate from time (seconds) and counts.
-
-Recommended cleaning before analysis: coerce types, drop/flag zero or blank-station rows, flag elapsed < 30 s, de-duplicate on nickname+timestamp, range-check `age` and rep counts, and decide session-linkage rules for nicknames.
-
----
-
-## 17. Privacy and Ethical Considerations
-
-Derived strictly from the source code:
-
-- **Participant information collected:** `nickname` (free text — a nickname/ID is sufficient), `gender`, and `age`. No account/login.
-- **Video is NOT stored or uploaded.** Frames are consumed live by MediaPipe; the code never records or transmits images/video.
-- **MediaPipe processing occurs locally** in the browser (model + WASM/GPU on-device).
-- **Images are never uploaded.** Only the flattened numeric result (§4a) is sent, and only when a webhook is configured.
-- **Data that goes to Google Sheets:** the 18 numeric/text fields in §4a (timestamp, nickname, gender, age, scores, per-station metrics). No raw landmarks or images.
-- **Nickname sufficiency:** because a nickname/ID is enough, avoid collecting real names or other unnecessary identifiers.
-- **Recommended consent practices:** for programme/research use, obtain informed consent covering camera use, what derived data are stored, where they are sent (a shared Google Sheet), and retention/sharing. Control the Google Sheet's sharing settings, since anyone with access can view all submitted rows.
-
-Privacy statements in the app (home/results/README) match the code: local processing, no video storage, only numerical results saved.
-
----
-
-## 18. Google Sheets Integration
-
-Results are sent to a Google Sheet when the webhook URL is configured, enabling centralised multi-device data collection.
-
-### Architecture
-```
-Silver HYROX (browser) → fetch POST (no-cors, JSON) → Google Apps Script Web App (doPost) → Google Sheet row
-```
-The client (`results.js` `sendToGoogleSheets`) builds the 18-field `flat` object and sends `JSON.stringify(flat)`. Because `mode: 'no-cors'` is required for Apps Script from a browser, the client cannot read the response.
-
-### Endpoint configuration
-Set the deployment URL in `config.js`:
-```javascript
-googleSheetsWebhookUrl: 'https://script.google.com/macros/s/AKfycbz.../exec',
-```
-Empty string disables export (local-only). This is pre-configured in the current deployment.
-
-### Payload structure (18 fields)
-`timestamp, nickname, gender, age, totalScore, stsReps, stsElapsed, stsAvgRepTime, stsFastestRep, stsSlowestRep, stsConsistency, rowReps, rowElapsed, rowAvgRepTime, rowFastestRep, rowSlowestRep, rowConsistency, rowAvgReach` (see §4a for types/units).
-
-### Field mapping (by key, fixed column order)
-The Apps Script appends a row by reading each key explicitly and placing it in a fixed column order. It **maps by key name in code**, not by matching Row-1 header text. The header row is for human readability and must be arranged in the **same order** as the script's `appendRow([...])` array.
-
-> ⚠️ **Header warning:** Row-1 headers must exactly match the expected field names **and order** used by the Apps Script. Reordering or renaming headers without editing the script will misalign labels and values (the values still write in the script's fixed order).
-
-### Required sheet headers (Row 1, in order)
-```
-A timestamp | B nickname | C gender | D age | E totalScore |
-F stsReps | G stsElapsed | H stsAvgRepTime | I stsFastestRep | J stsSlowestRep | K stsConsistency |
-L rowReps | M rowElapsed | N rowAvgRepTime | O rowFastestRep | P rowSlowestRep | Q rowConsistency | R rowAvgReach
-```
-
-### Apps Script (doPost / doGet)
-```javascript
-function doPost(e) {
-  try {
-    var sheet = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet();
-    var data = JSON.parse(e.postData.contents);
-    sheet.appendRow([
-      data.timestamp || new Date().toISOString(),
-      data.nickname || '', data.gender || '', data.age || '',
-      data.totalScore || 0,
-      data.stsReps || 0, data.stsElapsed || '', data.stsAvgRepTime || '',
-      data.stsFastestRep || '', data.stsSlowestRep || '', data.stsConsistency || '',
-      data.rowReps || 0, data.rowElapsed || '', data.rowAvgRepTime || '',
-      data.rowFastestRep || '', data.rowSlowestRep || '', data.rowConsistency || '',
-      data.rowAvgReach || ''
-    ]);
-    return ContentService.createTextOutput(JSON.stringify({ status: 'success' }))
-      .setMimeType(ContentService.MimeType.JSON);
-  } catch (error) {
-    return ContentService.createTextOutput(JSON.stringify({ status: 'error', message: error.toString() }))
-      .setMimeType(ContentService.MimeType.JSON);
-  }
-}
-function doGet(e) {
-  return ContentService.createTextOutput('Silver HYROX webhook is active.')
-    .setMimeType(ContentService.MimeType.TEXT);
-}
-```
-
-### Save-results workflow
-1. Complete both stations. 2. On the results screen, choose Save. 3. `saveChallengeResult()` writes to `localStorage` and (if configured) calls `sendToGoogleSheets()`. 4. A new row should appear in the sheet within seconds.
-
-### Deployment
-Extensions → Apps Script → paste code → Save → Deploy → New deployment → Web app → Execute as **Me**, Access **Anyone** → authorise → copy the `/exec` URL into `config.js`. To update later: Deploy → Manage deployments → Edit → New version → Deploy.
-
-### Testing
-Complete a challenge and save; confirm a new row appears. Because of `no-cors`, verify by inspecting the sheet (the app cannot report success/failure).
-
-### Troubleshooting
-- **No new rows:** confirm the webhook URL is set and the deployment access is **Anyone**; remember the client cannot detect failures.
-- **Misaligned columns:** ensure Row-1 header order matches the script's `appendRow` order.
-- **Blank cells:** expected for skipped stations (string metrics default to `''`).
-- **Auth prompts on deploy:** grant the script permission to edit the bound spreadsheet.
-
----
-
-## 19. Technical Documentation
-
-### Project structure
-```
-SilverHYROX/
-├── index.html        Entry point; loads config → pose-engine → biomech → stations → results (globals), then app.js (module)
-├── styles.css        TRON styling
-├── config.js         Thresholds, durations, pose settings, webhook URL, landmark indices
-├── pose-engine.js    MediaPipe init, camera, WIDE, One-Euro filter, subject lock, overlay mapping, PositionChecker, PoseUtils
-├── biomech.js        Biomechanics collectors, charts/panels, own localStorage store (UI only)
-├── sit-to-stand.js   Station 1 = Wall Balls (file/class names kept)
-├── seated-row.js     Station 2 = Sled Pull (file/class names kept)
-├── results.js        Session object, localStorage, fitness profile, Google Sheets export (unchanged since v1.0)
-├── app.js            Main application controller (ES module)
-├── assets/
-│   ├── icons/wallballs.svg, sledpull.svg   Station icons
-│   └── cover.jpg                            Home hero background
-└── README.md         This manual
-```
-Load order matters: `config.js`, `pose-engine.js`, `biomech.js`, `sit-to-stand.js`, `seated-row.js`, `results.js` are plain scripts exposing globals (`CONFIG`, `PoseEngine`, `PositionChecker`, `PoseUtils`, `WallBallsBiomech`, `SledPullBiomech`, `BiomechView`, `BiomechStore`, `SitToStandStation`, `SeatedRowStation`, `ResultsManager`); `app.js` is an ES module. Every script and stylesheet URL carries `?v=1.3.0` to bust caches.
-
-### Browser requirements
-Modern browser with WebGL/GPU (Chrome 90+, Safari 15+, Edge 90+); a device camera; HTTPS or localhost (required for camera access).
-
-### Camera access & MediaPipe setup
-The app requests the rear camera `{ facingMode: 'environment', width: ideal 720, height: ideal 1280, aspectRatio: ideal 9/16 }` and handles whatever aspect ratio actually arrives. It loads MediaPipe Tasks-Vision `@0.10.18` (ESM + WASM) from jsDelivr, using the `pose_landmarker_lite` float16 model (`pose.modelVariant: 'full'` is more accurate for arms but slower), detection/presence/tracking confidence 0.60 and `numPoses: 2` (one subject is locked, see §6A). Camera placement, WIDE/FIT/FILL and the positional check are described in §6A.
-
-### Running locally
-Serve the folder over HTTP(S) (module + camera cannot run from `file://`):
-```bash
-# Python
-python -m http.server 8000
-# Node
-npx serve .
-```
-Open in a mobile browser and allow camera access.
-
-### GitHub Pages deployment
-Push the `SilverHYROX` contents to the repo; Settings → Pages → Deploy from branch → main → root (or the folder containing `index.html`). All paths are relative; no build step. GitHub Pages provides the required HTTPS. Live app: https://aaron-chen-angus.github.io/SilverHYROX/
-
-### Configuration reference / tuning table (`config.js`)
+All values are in `config.js` and are initial engineering defaults. **They require tuning with real participants.**
 
 | Setting | Default | Description |
-|---------|---------|-------------|
-| `app.version` | `1.3.0` | Shown in the footer |
-| `voicePrompts` | true | Spoken calibration prompts (needs sound on and `speechSynthesis`) |
-| `pose.detectionConfidence` / `presenceConfidence` / `trackingConfidence` | 0.60 | MediaPipe thresholds |
-| `pose.numPoses` | 2 | Poses detected (one is locked) |
-| `pose.modelVariant` | `'lite'` | `'lite'` or `'full'` |
-| `wallBalls.durationSeconds` | 30 | Station duration |
-| `wallBalls.seatedMinMs` / `seatedRecordMs` / `seatedMaxMs` | 3000 / 1500 / 8000 | Step 1 minimum, recording window, maximum |
-| `wallBalls.standDetectFrac` | 0.04 | Head rise (frame height) that counts as "stood up" in step 2 |
-| `wallBalls.standRecordMs` / `standPercentile` | 1000 / 0.20 | Step 2 recording and percentile (highest values) |
-| `wallBalls.calibTimeoutMs` / `sitBackMaxMs` | 12000 / 4000 | Step 2 timeout, step 3 maximum |
-| `wallBalls.minRangeFrac` | 0.04 | Minimum seated − standing head height |
-| `wallBalls.topTolerance` / `bottomTolerance` | 0.35 / 0.30 | Count at 65% of the way up; re-arm in the lower 30% band |
-| `wallBalls.statePersistenceMs` | 100 | Debounce for DOWN/UP |
-| `wallBalls.minRepIntervalMs` | 600 | Minimum time between counted reps |
-| `wallBalls.adaptLines` / `adaptAlpha` | true / 0.2 | Blend lines toward observed extremes (easier direction only) |
-| `wallBalls.nearMissLowering` / `nearMissAlpha` / `maxLoweringFrac` | true / 0.5 / 0.30 | Lower the standing line after 2 near-miss rises, capped at 30% of range |
-| `wallBalls.noseMinVis` | 0.4 | Nose visibility needed to use the nose (else shoulder fallback) |
-| `sledPull.durationSeconds` | 30 | Station duration |
-| `sledPull.armsCheckMs` / `armsCheckPass` / `armsCheckMaxMs` | 1000 / 0.70 / 6000 | Arms check window, pass share, proceed-anyway time |
-| `sledPull.normWindowMs` | 2500 | Rolling normalisation window per hand per cue |
-| `sledPull.cueWeights` | upperArm 0.35, depth 0.25, size 0.20, drop 0.20 | Cue weights |
-| `sledPull.cueMinRange` | 0.08 / 0.04 m / 0.03 / 0.08 | Minimum range for a cue to take part |
-| `sledPull.cueMinVis` | 0.35 | Minimum landmark visibility for a cue |
-| `sledPull.backThresh` / `forwardThresh` | 0.60 / 0.40 | `p` thresholds for BACK (counts) and the forward reset |
-| `sledPull.holdMs` | 50 | Hold time for a state change |
-| `sledPull.minWristMove` / `minDepthMove` / `minUpperArmMove` | 0.08 SW / 0.03 m / 0.06 SW | Movement gate (any one passes) |
-| `sledPull.minPullIntervalMs` | 300 | Minimum time between counts per hand |
-| `sledPull.virtualResistanceN` | null | Optional load (N) to show `P = F·v` and work |
-| `tracking.oneEuro` | minCutoff 1.2, beta 0.08, dCutoff 1.0 | One-Euro filter |
-| `tracking.lostWarningMs` / `lostCriticalMs` | 750 / 2000 | Tracking-loss thresholds |
-| `tracking.lockMaxJump` | 0.30 | Max hip-midpoint jump when matching the locked subject |
-| `positioning.windowMs` / `passFraction` / `minWindowSpanMs` | 1000 / 0.70 / 600 | Rolling READY window |
-| `positioning.startAnywayMs` | 6000 | Show "Start anyway" after this long |
-| `positioning.wallBalls.*` | see §6A table | sizeMin/Max, headroomMin (0.18), hipXMin/Max, facingMin, lightingMin, box |
-| `positioning.sledPull.*` | see §6A table | noseHipMin, headroomMin, hipXMin/Max, facingMin, lightingMin, box |
-| `insights.*` | see `config.js` | Thresholds for the report's key insights |
-| `countdown.durationSeconds` | 3 | Pre-test countdown |
-| `sounds.*` | various | Audio cues (enabled by default) |
-| `ui.defaultFitMode` | `'contain'` | Default FIT mode |
-| `ageBands.sitToStand` / `seatedRow` | `[]` | Intentionally empty, no fabricated norms (§7) |
-| `googleSheetsWebhookUrl` | (set) | Apps Script URL (empty = local only) |
+|---|---|---|
+| `app.version` | `1.4.0` | Shown in the footer and exported as `appVersion`. |
+| `voicePrompts` | true | Spoken calibration prompts (needs sound on and `speechSynthesis`). |
+| `pose.detectionConfidence` / `presenceConfidence` / `trackingConfidence` | 0.60 | MediaPipe thresholds. |
+| `pose.numPoses` | 2 | Poses detected (one is locked). |
+| `pose.modelVariant` | `'lite'` | `'lite'` or `'full'`. |
+| `wallBalls.durationSeconds` | 30 | Station duration. |
+| `wallBalls.seatedMinMs` / `seatedRecordMs` / `seatedMaxMs` | 3000 / 1500 / 8000 | Step 1 minimum, recording window, maximum. |
+| `wallBalls.standDetectFrac` | 0.04 | Head rise (frame height) that counts as "stood up". |
+| `wallBalls.standRecordMs` / `standPercentile` | 1000 / 0.20 | Step 2 recording and percentile. |
+| `wallBalls.calibTimeoutMs` / `sitBackMaxMs` | 12000 / 4000 | Step 2 timeout, step 3 maximum. |
+| `wallBalls.minRangeFrac` | 0.04 | Minimum seated − standing head height. |
+| `wallBalls.topTolerance` / `bottomTolerance` | 0.35 / 0.30 | Count at 65% of the way up; re-arm in the lower 30% band. |
+| `wallBalls.statePersistenceMs` / `minRepIntervalMs` | 100 / 600 | Debounce and minimum rep spacing. |
+| `wallBalls.adaptLines` / `adaptAlpha` | true / 0.2 | Blend lines toward observed extremes (easier direction only). |
+| `wallBalls.nearMissLowering` / `nearMissAlpha` / `maxLoweringFrac` | true / 0.5 / 0.30 | Lower the standing line after two near-miss rises, capped at 30% of range. |
+| `wallBalls.noseMinVis` | 0.4 | Nose visibility needed to use the nose (else shoulder fallback). |
+| `sledPull.durationSeconds` | 30 | Station duration. |
+| `sledPull.armsCheckMs` / `armsCheckPass` / `armsCheckMaxMs` | 1000 / 0.70 / 6000 | Arms check window, pass share, proceed-anyway time. |
+| `sledPull.normWindowMs` | 2500 | Rolling normalisation window per hand per cue. |
+| `sledPull.cueWeights` | 0.35 / 0.25 / 0.20 / 0.20 | upperArm / depth / size / drop. |
+| `sledPull.cueMinRange` | 0.08 / 0.04 / 0.03 / 0.08 | Minimum range for a cue to take part. |
+| `sledPull.cueMinVis` | 0.35 | Minimum landmark visibility for a cue. |
+| `sledPull.backThresh` / `forwardThresh` | 0.60 / 0.40 | `p` thresholds for BACK (counts) and the forward reset. |
+| `sledPull.holdMs` | 50 | Hold time for a state change. |
+| `sledPull.minWristMove` / `minDepthMove` / `minUpperArmMove` | 0.08 SW / 0.03 m / 0.06 SW | Movement gate (any one passes). |
+| `sledPull.minPullIntervalMs` | 300 | Minimum time between counts per hand. |
+| `sledPull.virtualResistanceN` | null | Optional load for `P = F·v` and work. |
+| `tracking.oneEuro` | 1.2 / 0.08 / 1.0 | minCutoff / beta / dCutoff. |
+| `tracking.lostWarningMs` / `lostCriticalMs` | 750 / 2000 | Tracking-loss thresholds. |
+| `tracking.lockMaxJump` | 0.30 | Maximum hip-midpoint jump when matching the locked subject. |
+| `positioning.*` | see §5.1 | Window, pass fraction, start-anyway time, per-station limits. |
+| `insights.*` | see file | Thresholds for the report's key insights. |
+| `countdown.durationSeconds` | 3 | Pre-test countdown. |
+| `ui.defaultFitMode` | `'contain'` | Default FIT mode. |
+| `googleSheetsWebhookUrl` | (set) | Apps Script URL; empty string = local only. |
 
-### Google Sheets
-See §18.
-
-### localStorage
-- `silverHyrox_results` — array of saved session objects (nested, see §4).
-- `silverHyrox_settings` — settings (`soundEnabled`, `fitMode`). History can be cleared via `clearHistory()`.
-- `silverHyrox_biomech_v2` — array of `{ timestamp, wallBalls, sledPull, anthropometrics }` biomechanics summaries (v1.2, UI only; never sent to Google Sheets). Old `silverHyrox_biomech_v1` data is left untouched, and History "Delete all" clears both keys.
-
-### Debug mode
-Enable with `#debug` in the URL or by triple-tapping the "SILVER HYROX" title. Shows live values. Positioning: each check and the pass rate. Wall Balls: headY, source, seated/standing/top/bottom lines, state, partials, fps. Sled Pull: per hand p, the normalised cues, state, counts, fps. See §6A for the stream line and the frame log.
-
-### Troubleshooting & limitations
-See §15 (measurement limitations) and §16 (data quality). Common issues: the participant must face the camera with head (and, for Wall Balls, feet) in view; performance depends on device GPU/lighting; single participant only; not a validated clinical tool.
+**Tuning workflow.** Enable debug mode, run representative sessions (different body sizes, chairs and lighting), download the frame logs and adjust one parameter at a time.
 
 ---
 
-## 20. Final Validation (performed before saving this README)
+## 17. Diagnostics and debug mode
 
-1. **Google Sheets submission payload inspected** — `results.js` `sendToGoogleSheets()` builds the `flat` object and sends `JSON.stringify(flat)`.
-2. **Every exported field listed** — 18 fields catalogued in §4a.
-3. **Data Dictionary compared row-by-row** to the payload — every `flat` key has a dictionary row; no extras/omissions.
-4. **No exported field missing** — confirmed (18/18).
-5. **Fields calculated but not exported identified** — fitness profile bands, `completed`, `manualStop`, per-rep arrays, dominant side, debug data (§4b/§4c).
-6. **Formulas checked against JavaScript** — total score (`stsReps + rowReps`), sit-to-stand rise thresholds (`0.15 × torso`, `×0.5`, `×0.4`), seated-row displacement thresholds (0.12/0.08), CV consistency bands (0.15/0.30), reach averaging, and timing all match the source. Documented that config knee/torso/arms-crossed thresholds are **unused** by detection.
-7. **Units checked** — counts, seconds (string, 1–2 dp), normalized ratio (reach), categorical, DateTime, integer age.
-8. **Statistics use real variables** (§8).
-9. **Visualisations use real variables** (§9).
-10. **References verified** — each APA reference checked against its source; unverifiable candidates removed; Sensors 2024 author list corrected from the publisher record.
-11. **APA 7th edition** formatting with DOIs.
-12–15. *(v1.0 validation.)* **v1.1.0 / v1.2.0 / v1.3.0 update:** station detection, camera setup, UI, biomechanics and the end-of-challenge report were changed (§5–§6B). `results.js`, the stored-session keys, the 18-field Sheets payload, `STORAGE_KEY`, `SETTINGS_KEY`, `getFitnessProfile()` thresholds and `googleSheetsWebhookUrl` are unchanged.
-16–17. Prior useful documentation (Google Sheets setup, deployment, privacy) was preserved. Sections 4, 7–12 and 18 still describe the unchanged data contract; read "Sit-to-Stand" as Wall Balls and "Seated Row" as Sled Pull there.
+Enable with `#debug` in the URL or by triple-tapping the title. The live panel shows:
+- the camera stream (`stream 720×1280 portrait (attempt 1)` or the fallback line), positional checks and fps;
+- Wall Balls: headY, signal source (nose/shoulder), calibrated and current lines, state, reps, partials;
+- Sled Pull: per-hand `p`, the normalised cues, state and counts.
+
+With debug on, each station records a per-frame log (≤ 30 Hz) that the station interstitial offers as **Download frame log (CSV)**. Wall Balls: t, phase, headY, shoulderY, source, topLine, bottomLine, state, reps. Sled Pull: t and, per hand, c1 to c4 raw, n1 to n4, p, state, count.
+
+---
+
+## 18. Scientific considerations and limitations
+
+### 18.1 What this is and is not
+- The **30-second Chair Stand Test** (Jones et al., 1999) is a standardised protocol (arms folded, standard chair, full stands). Wall Balls is **not** that test: it counts rises of the head to about two thirds of calibrated standing height, with no chair standardisation and a different arm posture. **Do not apply published chair-stand norms to Wall Balls counts.**
+- **Sled Pull** is a custom upper-body endurance task. The closest validated analogue is the arm-curl item of the Senior Fitness Test (Rikli & Jones, 1999), a different movement.
+- The **total score** sums two movements on different scales and is not a validated clinical scale.
+- Biomechanical estimates are **exploratory**. Their validity against marker-based motion capture or force-plate measures has not been established for this application.
+
+### 18.2 Measurement limitations
+- **Single camera, monocular depth.** World-landmark depth (z) is a model inference, not a measurement. Depth-based quantities (Sled Pull depth cues, trunk rotation, 3D angles, knee FPPA in the presence of rotation) can carry large errors. Markerless pose estimation shows joint-localisation errors of the order of centimetres relative to marker-based capture (Needham et al., 2021; Dill et al., 2024).
+- **Frontal-plane scaling.** `mPerPx` assumes shoulder and hip widths in the image plane. A participant who is not square to the camera biases the scale and therefore all metric distances, velocities and powers.
+- **Power is a proxy.** Rise power uses the hip midpoint as a centre-of-mass proxy and a 0.9 factor to exclude distal segment mass. It estimates relative mechanical output of the rise, not leg-extension power.
+- **Rise velocity** is differentiated from filtered positions at the camera frame rate (≈ 15 to 30 Hz); peak values are smoothed.
+- **FPPA sign convention** assumes un-mirrored video. Positive means knee inward, but a 2D projection cannot distinguish true valgus from tibial or femoral rotation.
+- **Occlusion.** The far arm and the legs may be partially occluded; low-visibility metrics are greyed in the report.
+- **Counting leniency is a design choice.** Lenient thresholds increase sensitivity (genuine effort is counted) and reduce specificity (small movements can count). Sled Pull counts any pulling action above a small movement gate and can over-count rapid small hand movements.
+- **Self-normalisation.** Because Sled Pull cues are rescaled over a 2.5 s window, the signal is relative to recent movement. Slow drifts and very small movements may be amplified. The movement gate and minimum-range rules limit this.
+- **Stationary calibration.** Wall Balls calibration assumes the participant does not move the chair between calibration and test.
+- **Environment.** Lighting, clothing contrast, background clutter, camera height and device performance all affect landmark confidence.
+- **Learning effects.** Repeat testing may improve through familiarisation rather than fitness.
+- **Population.** Default thresholds were set for community-dwelling older adults and need re-checking in frailer groups and in other populations.
+
+### 18.3 Interpretation
+Treat outputs as functional-performance and engagement indicators. No outputs should be used for diagnosis, treatment decisions or clinical risk stratification.
+
+---
+
+## 19. Validation roadmap
+
+The following study design is recommended before any claim of measurement validity.
+
+| Aim | Design | Outcome measures |
+|---|---|---|
+| Counting accuracy | Concurrent human counting (video review by two blinded raters) against app counts, n ≥ 30 across body sizes, chairs, lighting and devices. | Mean difference and limits of agreement (Bland–Altman), ICC(2,1) for absolute agreement, percentage of sessions within ±1 rep, per-hand Sled Pull agreement. |
+| Test–retest reliability | Two sessions 3 to 7 days apart under identical set-up. | ICC, standard error of measurement, minimal detectable change, CV. |
+| Criterion validity of biomechanics | Simultaneous marker-based motion capture and force plate or linear transducer. | Pearson/Lin's CCC and Bland–Altman for knee/hip angle, hip displacement, rise velocity, power; RMSE for angles. |
+| Construct validity | Association with established tests (30-s chair stand, timed up-and-go, grip strength, arm-curl). | Correlations, known-groups comparison by age band and function. |
+| Threshold tuning | Use the frame-log CSVs to optimise `topTolerance`, `backThresh`, movement gates. | Sensitivity and specificity against human counts; avoid over-fitting with a held-out sample. |
+| Usability and safety | Operator and participant feedback, adverse events. | Completion rate, calibration success rate, time to ready. |
+
+Report results according to COSMIN and STROBE principles, and pre-register thresholds before confirmatory analysis.
+
+---
+
+## 20. Data quality
+
+- **Skipped or failed stations** contribute 0 reps and blank string metrics; `totalScore` still computes.
+- **Manual stops**: `stsElapsed` / `rowElapsed` below 30 indicate an early stop.
+- **Tracking loss** frames are skipped while the timer runs, which can depress counts.
+- **Duplicate submissions**: the `no-cors` POST cannot confirm success, so retries can duplicate rows. The Dashboard flags possible duplicates.
+- **Participant linkage**: only a free-text `nickname` links sessions.
+- **Version mixing**: counts and biomechanics differ across releases; filter by `appVersion`.
+- **Blank biomechanics**: sessions with too few counted reps, or poor landmark visibility, have blank extension cells.
+- **Implausible values**: screen for physiologically implausible power, velocity, or rep counts.
+- **Timestamps**: ISO 8601 UTC; Sheets may convert them to date-times.
+- **Interrupted sessions** are written only on SAVE.
+
+Recommended cleaning: coerce types, flag zero or blank stations, flag elapsed < 30 s, de-duplicate on nickname plus near-identical timestamp, range-check age and counts, and stratify by `appVersion`.
+
+---
+
+## 21. Privacy and ethics
+
+- **Collected from the participant:** nickname (a nickname or ID is sufficient), gender, age. Optional device-only body weight, height and chair height.
+- **Video is never recorded or uploaded.** Frames are consumed live by the on-device model. Images are never transmitted.
+- **Sent to Google Sheets:** the 18 base fields plus the 69 numeric biomechanical and version columns (§11). No raw landmarks, no images, no body weight, height or chair height.
+- **Stored on the device:** results history, settings, and the biomechanics store. "Delete all" in History removes the results and biomechanics keys.
+- **Sheet access.** Anyone with access to the sheet can view all rows. Restrict sharing, and avoid real names.
+- **Consent.** For programme or research use, obtain informed consent that covers camera use, the derived data stored, where they are sent, retention and sharing. Obtain ethics review where required.
+- **Safety.** Use a stable chair, supervise participants who are at risk of falls, and allow any participant to stop at any time.
+
+---
+
+## 22. Troubleshooting
+
+**Application**
+
+| Symptom | Likely cause and action |
+|---|---|
+| Video is a thin strip with black bars | Camera returned landscape. Step back, tap WIDE, or check the debug stream line. |
+| Skeleton offset from the body | Toggle FIT/FILL; ensure the page is not zoomed; reload after rotating the phone. |
+| READY never appears | Read the checklist: distance, headroom, centring. Use Start anyway if needed. |
+| Wall Balls calibration fails | Stand fully tall with the head in frame; step back; retry. |
+| Wall Balls under-counts | Lower `topTolerance`; check the head signal source in debug. |
+| Sled Pull under- or over-counts | Download the frame log and adjust `backThresh`, `forwardThresh` or the movement gates. |
+| Old version still showing | Hard-refresh; clear site data on iOS; check the footer version. |
+
+**Google Sheets and Apps Script**
+
+| Symptom | Likely cause and action |
+|---|---|
+| No new rows | Webhook URL empty or wrong; deployment access not **Anyone**; **new version** not deployed (§12.4). |
+| New columns blank | Old deployment version still live, or the app version is < 1.4.0. |
+| Headers missing in S onward | Run `addMissingColumns`. |
+| Rows land in the wrong tab | Set `HYROX.DATA_SHEET_NAME`; do not rely on the active tab. |
+| Dashboard empty or "No data yet" | Clear filters; confirm rows exist; run **Silver HYROX, Refresh dashboard**. |
+| Dashboard not updating on filter edit | Run **Refresh dashboard** from the menu. |
+| Authorisation prompt | Run any function once from the editor and grant access. |
+| "Exceeded maximum execution time" | Archive old rows; the dashboard recalculates the whole sheet. |
+| R Shiny shows the wrong data | Ensure the data tab is the first tab; Dashboard must stay after it. |
+
+---
+
+## 23. References
+
+### Functional fitness and sit-to-stand
+- Jones, C. J., Rikli, R. E., & Beam, W. C. (1999). A 30-s chair-stand test as a measure of lower body strength in community-residing older adults. *Research Quarterly for Exercise and Sport, 70*(2), 113–119. https://doi.org/10.1080/02701367.1999.10608028
+- Rikli, R. E., & Jones, C. J. (1999). Development and validation of a functional fitness test for community-residing older adults. *Journal of Aging and Physical Activity, 7*(2), 129–161. https://doi.org/10.1123/japa.7.2.129
+- Rikli, R. E., & Jones, C. J. (1999). Functional fitness normative scores for community-residing older adults, ages 60–94. *Journal of Aging and Physical Activity, 7*(2), 162–181. https://doi.org/10.1123/japa.7.2.162
+- Rikli, R. E., & Jones, C. J. (2013). Development and validation of criterion-referenced clinically relevant fitness standards for maintaining physical independence in later years. *The Gerontologist, 53*(2), 255–267. https://doi.org/10.1093/geront/gns071
+- Alcazar, J., Losa-Reyna, J., Rodriguez-Lopez, C., Alfaro-Acha, A., Rodriguez-Mañas, L., Ara, I., García-García, F. J., & Alegre, L. M. (2018). The sit-to-stand muscle power test: An easy, inexpensive and portable procedure to assess muscle power in older people. *Experimental Gerontology, 112*, 38–43. https://doi.org/10.1016/j.exger.2018.08.006
+- Bohannon, R. W. (2015). Muscle strength: Clinical and prognostic value of hand-grip dynamometry. *Current Opinion in Clinical Nutrition and Metabolic Care, 18*(5), 465–470. https://doi.org/10.1097/MCO.0000000000000202
+
+### Pose estimation, filtering and accuracy
+- Bazarevsky, V., Grishchenko, I., Raveendran, K., Zhu, T., Zhang, F., & Grundmann, M. (2020). *BlazePose: On-device real-time body pose tracking* [Preprint]. arXiv. https://arxiv.org/abs/2006.10204
+- Casiez, G., Roussel, N., & Vogel, D. (2012). 1€ filter: A simple speed-based low-pass filter for noisy input in interactive systems. In *Proceedings of the SIGCHI Conference on Human Factors in Computing Systems (CHI '12)* (pp. 2527–2530). ACM. https://doi.org/10.1145/2207676.2208639
+- Dill, S., Ahmadi, A., Grimmer, M., Haufe, D., Rohr, M., Zhao, Y., Sharbafi, M., & Hoog Antink, C. (2024). Accuracy evaluation of 3D pose reconstruction algorithms through stereo camera information fusion for physical exercises with MediaPipe Pose. *Sensors, 24*(23), 7772. https://doi.org/10.3390/s24237772
+- Needham, L., Evans, M., Cosker, D. P., Wade, L., McGuigan, P. M., Bilzon, J. L., & Colyer, S. L. (2021). The accuracy of several pose estimation methods for 3D joint centre localisation. *Scientific Reports, 11*, 20673. https://doi.org/10.1038/s41598-021-00212-x
+
+> These references support the underlying constructs, signal-processing methods and measurement caveats. They do **not** validate the Silver HYROX application itself (§18, §19).
 
 ---
 

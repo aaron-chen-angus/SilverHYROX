@@ -975,7 +975,7 @@ class App {
         window.onresize = drawCharts;
 
         document.getElementById('btnSave').onclick = () => {
-            this.results.saveChallengeResult(sessionResult);
+            this.results.saveChallengeResult(sessionResult, BiomechExport.flatten(wb, sp));
             // Biomech goes ONLY to its own localStorage key (never Sheets / results records)
             BiomechStore.save(sessionResult.timestamp, wb, sp, this.anthro);
             const b = document.getElementById('btnSave');

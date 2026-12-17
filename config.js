@@ -10,7 +10,7 @@ const CONFIG = {
     app: {
         name: 'Silver HYROX Home Challenge',
         altName: 'Silver Fitness Home Challenge', // Trademark-safe alternative
-        version: '1.3.0'
+        version: '1.4.0'
     },
 
     // Spoken prompts during Wall Balls calibration (speechSynthesis; skipped if unsupported or sound is off)
