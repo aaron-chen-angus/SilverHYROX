@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" width="160" height="160" role="img" aria-label="Wall Balls">
+  <defs>
+    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="2.2" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <radialGradient id="ball" cx="38%" cy="32%" r="75%">
+      <stop offset="0" stop-color="#ff8a78"/>
+      <stop offset="1" stop-color="#c8321f"/>
+    </radialGradient>
+  </defs>
+  <rect x="5" y="5" width="150" height="150" rx="26" fill="#0a0e1f" stroke="#e8f7ff" stroke-width="3"/>
+  <rect x="11" y="11" width="138" height="138" rx="21" fill="none" stroke="#00e5ff" stroke-opacity=".35" stroke-width="1.5"/>
+  <line x1="22" y1="132" x2="138" y2="132" stroke="#00e5ff" stroke-width="3" stroke-linecap="round" filter="url(#glow)"/>
+  <g filter="url(#glow)" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <!-- legs -->
+    <path d="M66 94 L94 102 L82 128 L96 128" stroke="#00e5ff" stroke-width="15"/>
+    <path d="M66 94 L94 102 L82 128 L96 128" stroke="#0a0e1f" stroke-width="9"/>
+    <!-- torso -->
+    <path d="M72 62 L66 94" stroke="#00e5ff" stroke-width="17"/>
+    <path d="M72 62 L66 94" stroke="#0a0e1f" stroke-width="11"/>
+    <!-- arms up -->
+    <path d="M72 66 L84 44 L90 32" stroke="#00e5ff" stroke-width="12"/>
+    <path d="M72 66 L84 44 L90 32" stroke="#0a0e1f" stroke-width="6"/>
+    <!-- head -->
+    <circle cx="68" cy="46" r="12" fill="#0a0e1f" stroke="#00e5ff" stroke-width="3"/>
+  </g>
+  <!-- ball -->
+  <g filter="url(#glow)">
+    <circle cx="96" cy="28" r="15" fill="url(#ball)" stroke="#ff6b57" stroke-width="2"/>
+    <path d="M82 24 Q96 30 110 24 M82 33 Q96 27 110 33 M96 13 Q90 28 96 43" fill="none" stroke="#5a0f06" stroke-width="1.6" stroke-linecap="round"/>
+  </g>
+</svg>

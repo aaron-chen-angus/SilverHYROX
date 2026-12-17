@@ -1,6 +1,8 @@
 # Silver HYROX Home Challenge — System, Data, Scientific & Analytical Manual
 
-A mobile-friendly, browser-based fitness challenge for older adults and community fitness programmes. It uses the Google MediaPipe Pose Landmarker to automatically count repetitions across two 30-second seated exercise stations (Sit-to-Stand and Seated Row), then combines them into a single challenge score.
+A mobile-friendly, browser-based fitness challenge for older adults and community fitness programmes. It uses the Google MediaPipe Pose Landmarker to automatically count repetitions across two 30-second seated exercise stations (**Wall Balls** and **Sled Pull** since v1.1.0), then combines them into a single challenge score.
+
+> **v1.1.0 naming note.** Station 1 was *Sit-to-Stand* and Station 2 was *Seated Row* in v1.0. To keep history, the Google Sheet and the R dashboard working, all data keys, file names and export fields are unchanged (`sitToStand`, `seatedRow`, `sts*`, `row*`, `sit-to-stand.js`, `seated-row.js`). Read `sts*` as Wall Balls and `row*` as Sled Pull. Old v1.0 results (Sit-to-Stand / Seated Row counts) are not directly comparable with v1.1 counts because the movements and counting rules changed. See §5, §6, §6A, §6B.
 
 **An independent senior fitness challenge. Not affiliated with HYROX.**
 
@@ -24,13 +26,13 @@ Silver HYROX Home Challenge provides an engaging, low-equipment fitness challeng
 An **operator** conducts the session while the **participant** performs the exercises; the camera is placed to view the participant from the side.
 
 ### Senior / community fitness context
-The two stations are seated/chair-based movements chosen for accessibility. The Sit-to-Stand station is inspired by the widely used 30-second chair-stand construct (lower-body functional endurance); the Seated Row station is a custom upper-body functional-movement endurance task. See §14 for how these relate to (and differ from) validated protocols.
+The two stations are seated/chair-based movements chosen for accessibility. Wall Balls builds on the sit-to-stand construct (lower-body functional endurance) with an overhead throw; Sled Pull is a custom upper-body functional-movement endurance task. Neither is a validated protocol. See §14.
 
-### Station 1 — 30-Second Sit-to-Stand
-The participant sits on a chair (arms crossed per instructions), stands up, and returns to seated, repeatedly, for 30 seconds. Reps are counted automatically by tracking the vertical rise of the shoulder (and hip) landmarks from a calibrated seated baseline.
+### Station 1 — 30-Second Wall Balls
+Seated, holding an imaginary ball at the chest, the participant stands up, throws the ball overhead (both arms up) and sits back down = 1 rep. Reps are counted from the shoulder/hip rise against a calibrated seated baseline plus an arms-overhead gate. Stand + sit without the arms going up is a no-rep ("ARMS UP!"). See §5.
 
-### Station 2 — 30-Second Seated Row
-The participant reaches the hands forward and pulls them back toward the torso, repeatedly, for 30 seconds. Reps are counted automatically by tracking horizontal wrist displacement from a calibrated resting position. The implemented detector is intentionally lenient (no torso-lean or elbow-angle enforcement).
+### Station 2 — 30-Second Sled Pull
+Seated and side-on to the camera, the participant imagines a rope tied to a heavy sled, reaches one arm fully straight forward, pulls the rope back to the body, then repeats hand over hand with the other arm. Each good-form pull by either hand = 1 rep. Partial pulls ("REACH FULLY!") are not counted. See §6.
 
 ### Role of MediaPipe Pose Landmarker
 The app loads MediaPipe Tasks-Vision **Pose Landmarker (lite, float16)** in the browser (`runningMode: 'VIDEO'`, single pose, GPU delegate). Each frame yields 33 body landmarks (normalized `x`, `y`, plus `z`, `visibility`). The app uses landmarks 11–28 (shoulders, elbows, wrists, hips, knees, ankles) and automatically selects the more visible body side ("dominant side") for measurement.
@@ -40,14 +42,14 @@ Each station uses explicit operator control: a ~2-second calibration captures th
 
 ### Automatic repetition counting
 Each station runs a small state machine with temporal persistence to avoid jitter-based miscounts:
-- **Sit-to-Stand:** `SEATED → STANDING → SEATED` = 1 rep (persistence 200 ms).
-- **Seated Row:** `READY → FORWARD → READY` = 1 rep (persistence 120 ms).
+- **Wall Balls:** `SEATED → STANDING → SEATED` with arms overhead = 1 rep (persistence 200 ms).
+- **Sled Pull:** per arm `READY → EXTENDED → pulled back` = 1 rep (see §6).
 
 ### Test duration
 Both stations are fixed at 30 seconds (`durationSeconds: 30`).
 
 ### Station progression
-Participant setup → Sit-to-Stand (calibrate → countdown → 30 s) → Seated Row (calibrate → countdown → 30 s) → combined results → optional save.
+Participant setup → Wall Balls (position check → calibrate → countdown → 30 s) → Sled Pull (position check → calibrate → countdown → 30 s) → combined results → optional save.
 
 ### Final combined score
 `totalScore = sitToStand.reps + seatedRow.reps` (sum of repetition counts across both stations).
@@ -59,7 +61,7 @@ Per station: elapsed time, average rep time, fastest rep, slowest rep, and a con
 Every saved result is written to browser `localStorage` (key `silverHyrox_results`). If a webhook URL is configured (it is, by default), a flattened result is also POSTed to a Google Apps Script Web App that appends a row to the Live Results Google Sheet.
 
 ### Application limitations
-Measurements are camera-based estimates dependent on camera angle, lighting, occlusion, chair placement, and device performance. The Seated Row detector counts hand movement without form enforcement. The combined score is an application-specific challenge score, not a validated clinical scale. See §14–§16.
+Measurements are camera-based estimates dependent on camera angle, lighting, occlusion, chair placement, and device performance. Biomechanics are single-camera estimates. The combined score is an application-specific challenge score, not a validated clinical scale. See §14–§16.
 
 ---
 
@@ -199,87 +201,143 @@ Numeric station metrics are produced by `getResults()` as **strings** via `.toFi
 
 ---
 
-## 5. Sit-to-Stand Detection and Metrics
+## 5. Wall Balls (Station 1) Detection and Metrics
 
-### MediaPipe landmarks used
-The station uses the **dominant-side** `shoulder` (11 or 12) and `hip` (23 or 24) only, via `poseEngine.getSideLandmarks()`. It tracks the **vertical (Y)** positions of these two points.
+> **v1.1 repurpose.** `sit-to-stand.js` / class `SitToStandStation` / state key `sitToStand` / result key `sitToStand` and export fields `sts*` are unchanged so that saved history, the Google Sheet and the R dashboard keep working. In the UI this station is now **30-Second Wall Balls**. Read `sts*` as "Wall Balls".
 
-> **Important implementation note:** although `config.js` defines knee-angle thresholds (`seatedKneeAngleMin` 60, `seatedKneeAngleMax` 110, `standingKneeAngleMin` 120), a torso-angle threshold (`standingTorsoAngleMax` 30), and an arms-crossed threshold (`armsCrossedThreshold` 0.3), **the implemented `sit-to-stand.js` does not use knee angle, torso angle, or arms-crossed monitoring.** Detection is based purely on shoulder/hip vertical rise. `PoseUtils.calculateAngle()` exists but is not wired into rep detection. These unused config values are documented here to avoid misreading the code.
+### Movement
+Seated, holding an imaginary ball at the chest → stand up fully and throw the ball upward with both arms reaching overhead → sit back down fully = **1 rep**. A rep counts only when the arms go overhead **and** the participant sits back down.
+
+### Landmarks used
+Near-side shoulder (11/12) and hip (23/24) for the SEATED ⇄ STANDING state machine; both arms (shoulder, elbow, wrist) for the arms-overhead gate. Lengths and angles are computed in **pixel space** (`x·videoWidth`, `y·videoHeight`) so the 9:16 aspect ratio does not distort them.
 
 ### Calibration (seated baseline)
-On calibration, ~30 frames (~2 s; `calibrationDurationMs` 2000) of dominant-side `shoulder.y` and `hip.y` are averaged into `baseline.shoulderY` and `baseline.hipY`. State is set to `SEATED`.
+About 2 s (`wallBalls.calibrationDurationMs`) of `shoulder.y` and `hip.y` are averaged into the seated baseline. `torso2D` is the calibrated shoulder→hip distance in pixels.
 
-### State criteria (state machine)
-Screen coords: `y = 0` top, `y = 1` bottom, so standing lowers `y` (a *rise*).
-- `torsoLength = |baseline.hipY − baseline.shoulderY|`
-- `riseThreshold = torsoLength × hipRiseThreshold` (`hipRiseThreshold` = 0.15)
-- `shoulderRise = baseline.shoulderY − shoulderY`; `hipRise = baseline.hipY − hipY`
-- **Seated → Standing** when `shoulderRise > riseThreshold` **and** `hipRise > riseThreshold × 0.5`
-- **Standing → Seated** when `shoulderRise < riseThreshold × 0.4`
-- **Rep completion:** a rep is counted on the confirmed **STANDING → SEATED** transition (i.e. one full stand-and-sit cycle).
-- **Lowering-state:** there is no separate "lowering" state; the return to `SEATED` (drop below `0.4 × riseThreshold`) represents lowering.
+### State machine (unchanged from v1.0)
+- `riseThreshold = |baseline.hipY − baseline.shoulderY| × hipRiseThreshold` (0.15)
+- **SEATED → STANDING** when `shoulderRise > riseThreshold` and `hipRise > riseThreshold × 0.5`
+- **STANDING → SEATED** when `shoulderRise < riseThreshold × 0.4`
+- A state change must persist ≥ `statePersistenceMs` (200 ms).
 
-### Temporal smoothing / state persistence
-Landmarks are moving-average smoothed over 5 frames (pose-engine). A candidate state change must persist ≥ `statePersistenceMs` (200 ms) before it is applied, preventing jitter-based false reps.
+### Arms-overhead gate (new)
+`armsUp` is true if, for ANY arm, either condition holds:
+- **(a)** wrist visible (> 0.5) and `wrist.y < shoulder.y − armsUpTorsoRatio × torso2D`; or
+- **(b)** fallback when the hands leave the frame: elbow visible and `elbow.y < shoulder.y − 0.10 × torso2D`, **and** shoulder flexion ≥ `minShoulderFlexion`.
 
-### 30-second timer & operator start/stop
-`startTest()` records `testStartTime`; each frame updates `testElapsed`; at `testElapsed ≥ 30000 ms` the test auto-stops. `stopTest()` can be called earlier by the operator (early stops set the internal `manualStop` flag, not exported).
+`armsUp` must hold ≥ `armsUpHoldMs` during STANDING (or the pending SEATED → STANDING transition) to set `armsUpAchievedThisRep`.
 
-### Incomplete-movement handling
-Partial rises that never cross the threshold, or that revert before persistence elapses, are not counted. If pose tracking is lost, frames without valid dominant-side shoulder/hip are skipped (no counting) while the timer continues.
+On **STANDING → SEATED**: arms-up achieved → `repCount++` and a rep time is recorded. Otherwise it is a **no-rep**: `noRepCount++` (internal only), a coral **"ARMS UP!"** cue for 1 s and a low beep. Arms up while still seated never counts, because a rep needs a full SEATED → STANDING → SEATED cycle.
 
-### Sit-to-Stand metrics
+### Live feedback
+Forearms and wrists turn green while `armsUp` is true. A dashed horizontal target line is drawn at the armsUp height.
 
-| Metric | Purpose | Method | Unit | Interpretation | Limitations |
-|--------|---------|--------|------|----------------|-------------|
-| `reps` (`stsReps`) | Lower-body functional endurance | Count of STANDING→SEATED cycles in 30 s | count | More = greater repeated stand capacity | Depends on threshold/camera; no depth/knee-angle validation |
-| `elapsedTime` (`stsElapsed`) | Test duration actually run | `testElapsed/1000` | s | ~30 unless stopped early | Early stop shortens it |
-| `averageRepTime` (`stsAvgRepTime`) | Movement tempo | mean(repTimes)/1000 | s | Lower = faster cadence | Includes both stand and sit phases combined per cycle |
-| `fastestRep` (`stsFastestRep`) | Best single cycle time | min(repTimes)/1000 | s | Lower = quickest cycle | Sensitive to a single fast cycle |
-| `slowestRep` (`stsSlowestRep`) | Worst single cycle time | max(repTimes)/1000 | s | Higher = slowest cycle | Sensitive to pauses |
-| `consistency` (`stsConsistency`) | Tempo variability band | `cv = SD/mean` of repTimes; Excellent < 0.15, Good < 0.30, else Variable; `N/A` if < 3 reps | categorical | More consistent tempo = better control | Uses population SD (÷n, not n−1); needs ≥ 3 reps |
+### Exported metrics
+Unchanged: `reps`, `elapsedTime`, `averageRepTime`, `fastestRep`, `slowestRep`, `consistency` (CV bands 0.15 / 0.30). `noRepCount` and all biomechanics stay on-device.
 
 ---
 
-## 6. Seated Row Detection and Metrics
+## 6. Sled Pull (Station 2) Detection and Metrics
 
-### MediaPipe landmarks used
-The station uses the **dominant-side** `wrist` (15 or 16) horizontal position (X), plus `shoulder` and `hip` (during calibration) to estimate torso length. `elbow` is available via `getSideLandmarks()` but **is not used** in the implemented detector.
+> **v1.1 repurpose.** `seated-row.js` / class `SeatedRowStation` / state key `seatedRow` / result key `seatedRow` and export fields `row*` are unchanged. In the UI this station is now **30-Second Sled Pull**. Read `row*` as "Sled Pull". `rowAvgReach` is still the mean per-pull peak forward reach in × torso length.
 
-> **Implementation note:** the Seated Row detector is intentionally simple and lenient. It does **not** compute elbow angle, wrist-to-shoulder/hip distance, torso lean, or arm symmetry. There is **no** separate primary-arm selection beyond the pose engine's global dominant-side choice, and **no** explicit one-arm occlusion handling other than skipping frames with no valid wrist. Rep detection is based solely on horizontal wrist displacement magnitude.
+### Movement (side view)
+Seated upright, **side-on** to the camera. Hand-over-hand rope pull: one arm reaches forward **fully straightened** at about chest/shoulder height, then pulls back to the body while the other arm reaches. **Rep = one good-form pull by either hand**; `reps` = left pulls + right pulls.
 
-### Calibration (resting baseline)
-~30 frames (~2 s; `calibrationDurationMs` 2000) capture dominant-side `wrist.x` and `torsoLength = |hip.y − shoulder.y|`, averaged into `baseline.wristX` and `baseline.torsoLength`. State is set to `READY`.
+In side view the reach and pull happen in the sagittal plane facing the camera, so forward reach and the near-arm elbow angle are measured with little distortion. The far arm is partly hidden behind the torso while pulled back, so its elbow angle uses the **3D world landmarks** and its visibility threshold is 0.3. The total count is robust. The per-hand split is slightly less reliable for the far arm and is shown on screen only.
 
-### Displacement, forward-reach, and return detection
-- `displacement = |wristX − baseline.wristX|` (absolute; direction-agnostic)
-- `normalizedDisplacement = displacement / (baseline.torsoLength || 0.25)`
-- **Forward threshold** `forwardReachTorsoRatio` = 0.12 (12% of torso length)
-- **Return threshold** `returnTolerance` = 0.08 (within 8% of baseline)
+### Facing, reach and elbow angle
+- `facing = sign(nose.x − shoulderMid.x)`, fixed at calibration.
+- `forwardReachPx = (wrist.x − shoulder.x) × videoWidth × facing`; `reachNorm = forwardReachPx / calibratedMaxReachPx`.
+- Near arm (dominant side): 2D pixel-space elbow angle. Far arm: 3D world elbow angle.
 
-### State criteria (state machine)
-- **Ready → Forward** when `normalizedDisplacement ≥ 0.12`; begins tracking `maxReachThisRep`.
-- **Forward (tracking):** updates `maxReachThisRep` to the largest `normalizedDisplacement` seen.
-- **Forward → Ready** when `normalizedDisplacement ≤ 0.08`.
-- **Rep completion:** counted on the confirmed **FORWARD → READY** transition; the rep's `maxReachThisRep` is appended to `reachDistances`.
+### Calibration (2 s)
+"Sit tall, side-on. Reach BOTH arms straight forward." Per arm the 90th percentile of reach and elbow angle are recorded. `extThreshold = clamp(maxElbowAngle − 15, 145, 170)`. If one arm was not seen the other arm's values are used, else the default `minExtensionAngle`. `calibratedMaxReachPx` is never less than `minCalibReachTorsoRatio × torso2D` (0.6), so a participant who didn't reach during calibration can't make reach trivially easy.
 
-### Temporal smoothing / state persistence
-5-frame moving-average smoothing (pose-engine); a state change must persist ≥ `statePersistenceMs` (120 ms — shorter than Sit-to-Stand for responsiveness).
+### Per-arm state machine (L and R independent)
+`READY → EXTENDED → counted → READY`
+- **EXTENDED** (held ≥ `extendHoldMs`): `reachNorm ≥ minReachNorm` **and** `elbowAngle ≥ extThreshold` **and** wrist in the rope zone (`shoulder.y − 0.3·torso2D ≤ wrist.y ≤ hip.y`).
+- **Pull completes** (from EXTENDED): `reachNorm ≤ pulledReachNorm` **or** `elbowAngle ≤ flexAngle`. Counted if `minPullIntervalMs` has passed for that arm (and, if `requireAlternation`, the previous counted pull was by the other hand).
+- **Partial pull:** the arm passed 0.5 reachNorm but never reached EXTENDED, then pulled back → not counted, `partialPulls++` (internal), **"REACH FULLY!"** cue on that side.
+- **Crossing guard:** if both wrists are within `0.08·torso2D`, arm transitions are frozen for that frame (prevents L/R label swaps double-counting).
+- Arms resting on the lap never count: reach and elbow extension are both required.
 
-### 30-second timer & operator start/stop
-Identical structure to Sit-to-Stand: auto-stop at 30 s; operator may stop early (internal `manualStop` flag, not exported).
+`repTimes` = time between consecutive counted pulls (any hand); avg / fastest / slowest / consistency are unchanged. `averageReach` = mean per-pull peak `forwardReachPx / torso2D_px`.
 
-### Seated Row metrics
+### HUD
+Main counter = total good pulls. Below it `L ▸ n | R ▸ n`. Two thin vertical extension meters (coral → green as reach and elbow angle approach their thresholds). Arm segments glow green while EXTENDED.
 
-| Metric | Purpose | Method | Unit | Interpretation | Limitations |
-|--------|---------|--------|------|----------------|-------------|
-| `reps` (`rowReps`) | Upper-body movement endurance | Count of FORWARD→READY cycles in 30 s | count | More = more row-like cycles | Counts any hand movement ≥ 12% torso and back; no form enforcement |
-| `elapsedTime` (`rowElapsed`) | Test duration actually run | `testElapsed/1000` | s | ~30 unless stopped early | Early stop shortens it |
-| `averageRepTime` (`rowAvgRepTime`) | Movement tempo | mean(repTimes)/1000 | s | Lower = faster cadence | Whole forward+return cycle |
-| `fastestRep` (`rowFastestRep`) | Best single cycle time | min(repTimes)/1000 | s | Lower = quickest cycle | Single-cycle sensitivity |
-| `slowestRep` (`rowSlowestRep`) | Worst single cycle time | max(repTimes)/1000 | s | Higher = slowest cycle | Sensitive to pauses |
-| `consistency` (`rowConsistency`) | Tempo variability band | Same CV bands as §5; `N/A` if < 3 reps | categorical | Consistent tempo = smoother pacing | Population SD; needs ≥ 3 reps |
-| `averageReach` (`rowAvgReach`) | Typical forward-reach amplitude | mean of per-rep `maxReachThisRep` | normalized ratio (× torso length) | Higher = larger hand excursion | Horizontal-only; camera-angle dependent; not a physical distance |
+---
+
+## 6A. Camera Setup, Overlay Accuracy and Positional Check (v1.1)
+
+### Camera setup
+- **Both stations are filmed side-on** (camera perpendicular to the participant, at chair/hip height). Nobody turns or repositions between stations.
+- Phone upright (**portrait 9:16**). Distance about **1.5–2.0 m** on a phone main lens, or about **1.0–1.3 m** on an ultra-wide lens.
+- **WIDE pill:** if an ultra-wide back camera is exposed (iOS Safari: "Back Ultra Wide Camera") the pill restarts the stream on that camera. On Android, if `track.getCapabilities().zoom` allows zooming out, the pill applies the minimum zoom. If neither is possible the pill is hidden.
+- **FIT / FILL pill:** FIT (default, CSS `object-fit: contain`) shows the whole frame, exactly what the model sees. FILL uses `cover`. The choice is saved in `silverHyrox_settings` (`fitMode`).
+
+### Overlay accuracy
+- `syncCanvas()` sizes the canvas to the container × devicePixelRatio and computes the exact video→screen mapping for contain/cover; all drawing goes through `toScreen()`. `setFitMode()` sets both the CSS and the mapping so they cannot disagree. It re-runs on resize, orientation change and a `ResizeObserver`.
+- Detection and drawing happen in the same `requestVideoFrameCallback` (fallback `requestAnimationFrame`), and duplicate frames are skipped.
+- **One-Euro filter** (`CONFIG.tracking.oneEuro`) per landmark per axis, for image and world landmarks. Image coordinates are filtered in pixel units and world coordinates in millimetres, so `beta` reacts to real speed.
+- **Single-subject lock:** `numPoses = 2`. At calibration start the person with the largest bounding box nearest the frame centre is locked. Every later frame uses the pose whose hip midpoint is nearest the locked subject's last hip midpoint (max jump `lockMaxJump`). If the subject is lost for > `lostWarningMs` the app shows "Tracking lost — stay in frame".
+
+### Positional check (before START)
+Evaluated on the locked subject every frame. A checklist shows ✔/✖ per item with one short guidance message, and a dashed target box is drawn on the video. **START is enabled when all *block* checks pass in ≥ 70% of frames over a rolling 1.0 s window.** After 6 s without READY a **Start anyway** button appears.
+
+| Check | Wall Balls | Sled Pull | Type |
+|---|---|---|---|
+| Person detected | required | required | block |
+| Key landmarks visible (> 0.5) | near shoulder, hip, knee (ankle optional) | near shoulder, elbow, wrist, hip | block |
+| Body size | nose → lowest visible ankle/knee = 0.28–0.80 of frame height | nose → hip ≥ 0.18 | block |
+| Headroom (seated nose.y) | ≥ 0.18 | – | block |
+| Horizontal position (hip-mid x) | 0.12–0.88 | 0.10–0.90 | block |
+| Front space (shoulder to frame edge in facing direction) | – | ≥ 0.9 × torso2D | block |
+| Side-on (`|Lshoulder.x − Rshoulder.x| / torso2D`) | ≤ 0.6 | ≤ 0.6 | warn only |
+| Lighting (mean landmark visibility) | ≥ 0.6 | ≥ 0.6 | warn only |
+
+Station 2 does **not** require knees or ankles.
+
+---
+
+## 6B. Biomechanics (UI only, v1.1)
+
+Biomechanics are estimates from a single phone camera, for fitness feedback, not clinical assessment. They are shown on the Station Results and Final Results screens and are stored **only** in localStorage key `silverHyrox_biomech_v1` as an array of `{ timestamp, wallBalls:{…}, sledPull:{…} }` sharing the session `timestamp`. They are **never** added to the existing results objects or the Google Sheets payload. Body weight (optional, Participant Details) is kept in memory only, is used only to show absolute watts, and is not stored; stored power is always W/kg.
+
+**Scale.** `mPerPx = mean( distance3D(worldShoulder, worldHip) / distancePx(shoulder, hip) )` on the near side during calibration. Velocities use One-Euro-filtered positions with a central difference over real frame timestamps.
+
+### Wall Balls (per valid rep)
+| Metric | Definition |
+|---|---|
+| Rise time `t_up` | from the hip leaving the seated baseline (> 5% torso) to peak hip height |
+| Lower time `t_down` | peak hip height to SEATED confirmed |
+| Hip displacement `Δh` | (seated hip.y − peak hip.y) × mPerPx |
+| Mean / peak rise velocity | `Δh / t_up` / max upward hip velocity |
+| Mean STS power | `0.9 · m · g · Δh / t_up` (W, or W/kg without body weight) |
+| Peak power | `0.9 · m · g · v_peak` |
+| Knee ROM | standing max − seated min of the near-side 2D hip-knee-ankle angle ("—" if the ankle isn't visible) |
+| Hip ROM | change in shoulder-hip-knee angle, seated → standing |
+| Trunk forward lean | max trunk angle from vertical during the rise |
+| Shoulder flexion at throw | max angle at the shoulder between shoulder→hip and shoulder→elbow in the standing phase (180° = overhead) |
+| Elbow extension at throw | elbow angle at the moment of max shoulder flexion |
+
+Session: mean, best, CV%, valid-rep rate = valid / (valid + no-reps), **fatigue index** = (mean power of first 3 reps − last 3) / first 3 × 100 (needs ≥ 6 reps, else "—").
+
+### Sled Pull (per counted pull, tagged L/R)
+| Metric | Definition |
+|---|---|
+| Reach elbow extension | elbow angle at peak reach (180° = straight), plus deficit from 180° |
+| Shoulder flexion at reach | shoulder angle at peak reach |
+| End-of-pull elbow flexion | min elbow angle between peak reach and pull end |
+| Elbow ROM | reach angle − end-of-pull angle |
+| Pull excursion | horizontal wrist travel relative to the shoulder, peak → end, × mPerPx |
+| Pull time | peak reach → pull complete |
+| Mean / peak pull velocity | excursion / pull time; max wrist velocity relative to the shoulder |
+| Pull power | velocity is the power proxy. If `CONFIG.sledPull.virtualResistanceN` is set, `P = F · v_mean` is also shown |
+| Trunk sway | range of the trunk angle across the station |
+
+Session: per-hand count, mean reach, mean velocity, elbow ROM, **L/R symmetry index** = |L − R| / ((L + R)/2) × 100 for count, ROM and velocity, good-form rate = good / (good + partial), velocity fatigue index (first 3 vs last 3, needs ≥ 6 pulls), mean and CV.
 
 ---
 
@@ -732,23 +790,27 @@ Complete a challenge and save; confirm a new row appears. Because of `no-cors`, 
 ### Project structure
 ```
 SilverHYROX/
-├── index.html        Entry point; loads config → pose-engine → stations → results (globals), then app.js (module)
-├── styles.css        Styling
+├── index.html        Entry point; loads config → pose-engine → biomech → stations → results (globals), then app.js (module)
+├── styles.css        TRON styling
 ├── config.js         Thresholds, durations, pose settings, webhook URL, landmark indices
-├── pose-engine.js    MediaPipe init, camera, smoothing, dominant-side selection, skeleton, PoseUtils
-├── sit-to-stand.js   Sit-to-Stand station state machine + metrics
-├── seated-row.js     Seated Row station state machine + metrics
-├── results.js        Session object, localStorage, fitness profile, Google Sheets export
+├── pose-engine.js    MediaPipe init, camera, WIDE, One-Euro filter, subject lock, overlay mapping, PositionChecker, PoseUtils
+├── biomech.js        Biomechanics collectors, charts/panels, own localStorage store (UI only)
+├── sit-to-stand.js   Station 1 = Wall Balls (file/class names kept)
+├── seated-row.js     Station 2 = Sled Pull (file/class names kept)
+├── results.js        Session object, localStorage, fitness profile, Google Sheets export (unchanged in v1.1)
 ├── app.js            Main application controller (ES module)
+├── assets/
+│   ├── icons/wallballs.svg, sledpull.svg   Station icons
+│   └── cover.jpg                            Home hero background
 └── README.md         This manual
 ```
-Load order matters: `config.js`, `pose-engine.js`, `sit-to-stand.js`, `seated-row.js`, `results.js` are plain scripts exposing globals (`CONFIG`, `PoseEngine`, `PoseUtils`, `SitToStandStation`, `SeatedRowStation`, `ResultsManager`); `app.js` is an ES module.
+Load order matters: `config.js`, `pose-engine.js`, `biomech.js`, `sit-to-stand.js`, `seated-row.js`, `results.js` are plain scripts exposing globals (`CONFIG`, `PoseEngine`, `PositionChecker`, `PoseUtils`, `WallBallsBiomech`, `SledPullBiomech`, `BiomechView`, `BiomechStore`, `SitToStandStation`, `SeatedRowStation`, `ResultsManager`); `app.js` is an ES module. Every script and stylesheet URL carries `?v=1.1.0` to bust caches.
 
 ### Browser requirements
 Modern browser with WebGL/GPU (Chrome 90+, Safari 15+, Edge 90+); a device camera; HTTPS or localhost (required for camera access).
 
 ### Camera access & MediaPipe setup
-The app requests the rear camera (`facingMode: 'environment'`) at portrait resolution (`720 × 1280` ideal) and loads MediaPipe Tasks-Vision `@0.10.18` (ESM + WASM) from jsDelivr, using the `pose_landmarker_lite` float16 model with detection/presence/tracking confidence 0.60 and `numPoses: 1`.
+The app requests the rear camera `{ facingMode: 'environment', width: ideal 720, height: ideal 1280, aspectRatio: ideal 9/16 }` and handles whatever aspect ratio actually arrives. It loads MediaPipe Tasks-Vision `@0.10.18` (ESM + WASM) from jsDelivr, using the `pose_landmarker_lite` float16 model (`pose.modelVariant: 'full'` is more accurate for arms but slower), detection/presence/tracking confidence 0.60 and `numPoses: 2` (one subject is locked, see §6A). Camera placement, WIDE/FIT/FILL and the positional check are described in §6A.
 
 ### Running locally
 Serve the folder over HTTP(S) (module + camera cannot run from `file://`):
@@ -763,28 +825,44 @@ Open in a mobile browser and allow camera access.
 ### GitHub Pages deployment
 Push the `SilverHYROX` contents to the repo; Settings → Pages → Deploy from branch → main → root (or the folder containing `index.html`). All paths are relative; no build step. GitHub Pages provides the required HTTPS. Live app: https://aaron-chen-angus.github.io/SilverHYROX/
 
-### Configuration reference (`config.js`)
+### Configuration reference / tuning table (`config.js`)
 
 | Setting | Default | Description |
 |---------|---------|-------------|
+| `app.version` | `1.1.0` | Shown in the footer |
 | `pose.detectionConfidence` / `presenceConfidence` / `trackingConfidence` | 0.60 | MediaPipe thresholds |
-| `pose.numPoses` | 1 | Poses detected |
-| `pose.modelPath` | lite float16 | Pose Landmarker model |
-| `sitToStand.durationSeconds` | 30 | Station duration |
-| `sitToStand.hipRiseThreshold` | 0.15 | Rise threshold (× torso length) |
-| `sitToStand.statePersistenceMs` | 200 | Debounce for state change |
-| `sitToStand.calibrationDurationMs` | 2000 | Baseline capture |
-| `sitToStand.seatedKneeAngleMin/Max`, `standingKneeAngleMin`, `standingTorsoAngleMax`, `armsCrossedThreshold` | 60/110, 120, 30, 0.3 | **Defined but unused** by current detection (§5) |
-| `seatedRow.durationSeconds` | 30 | Station duration |
-| `seatedRow.forwardReachTorsoRatio` | 0.12 | Forward threshold (× torso length) |
-| `seatedRow.returnTolerance` | 0.08 | Return threshold (× torso length) |
-| `seatedRow.statePersistenceMs` | 120 | Debounce for state change |
-| `seatedRow.calibrationDurationMs` | 2000 | Baseline capture |
-| `tracking.smoothingFrames` | 5 | Moving-average window |
+| `pose.numPoses` | 2 | Poses detected (one is locked) |
+| `pose.modelVariant` | `'lite'` | `'lite'` or `'full'` |
+| `wallBalls.durationSeconds` | 30 | Station duration |
+| `wallBalls.hipRiseThreshold` | 0.15 | Rise threshold (× seated torso length) |
+| `wallBalls.statePersistenceMs` | 200 | Debounce for state change |
+| `wallBalls.calibrationDurationMs` | 2000 | Seated baseline capture |
+| `wallBalls.armsUpTorsoRatio` | 0.35 | Wrist above shoulder by this × torso2D = arms up |
+| `wallBalls.armsUpHoldMs` | 120 | Arms-up must hold this long |
+| `wallBalls.minShoulderFlexion` | 140 | Elbow-fallback shoulder flexion (deg) |
+| `sledPull.durationSeconds` | 30 | Station duration |
+| `sledPull.calibrationDurationMs` | 2000 | Reach/elbow calibration |
+| `sledPull.minExtensionAngle` | 145 | Default / lower bound of the elbow-straight threshold (deg) |
+| `sledPull.minReachNorm` | 0.80 | Reach (÷ calibrated max) needed to be EXTENDED |
+| `sledPull.pulledReachNorm` | 0.40 | Reach at or below this = pulled back |
+| `sledPull.flexAngle` | 100 | Elbow angle at or below this = pulled back (deg) |
+| `sledPull.extendHoldMs` | 80 | EXTENDED must hold this long |
+| `sledPull.minPullIntervalMs` | 350 | Minimum time between counted pulls per arm |
+| `sledPull.requireAlternation` | false | Count only if the previous pull was by the other hand |
+| `sledPull.minCalibReachTorsoRatio` | 0.6 | Floor for calibrated max reach (× torso2D) |
+| `sledPull.virtualResistanceN` | null | Optional load (N) to show `P = F·v` |
+| `tracking.oneEuro` | minCutoff 1.2, beta 0.08, dCutoff 1.0 | One-Euro filter |
 | `tracking.lostWarningMs` / `lostCriticalMs` | 750 / 2000 | Tracking-loss thresholds |
+| `tracking.lockMaxJump` | 0.30 | Max hip-midpoint jump when matching the locked subject |
+| `tracking.drawMinVisibility` | 0.35 | Min landmark visibility to draw |
+| `positioning.windowMs` / `passFraction` / `minWindowSpanMs` | 1000 / 0.70 / 600 | Rolling READY window |
+| `positioning.startAnywayMs` | 6000 | Show "Start anyway" after this long |
+| `positioning.wallBalls.*` | see §6A table | sizeMin/Max, headroomMin, hipXMin/Max, sideOnMax, lightingMin, box |
+| `positioning.sledPull.*` | see §6A table | noseHipMin, hipXMin/Max, frontSpaceTorso, sideOnMax, lightingMin, box |
 | `countdown.durationSeconds` | 3 | Pre-test countdown |
-| `sounds.*` | various | Audio cues (enabled by default) |
-| `ageBands.sitToStand` / `seatedRow` | `[]` | Intentionally empty — no fabricated norms (§7) |
+| `sounds.*` | various | Audio cues (enabled by default; `noRep*` is the low beep) |
+| `ui.defaultFitMode` | `'contain'` | Default FIT mode |
+| `ageBands.sitToStand` / `seatedRow` | `[]` | Intentionally empty, no fabricated norms (§7) |
 | `googleSheetsWebhookUrl` | (set) | Apps Script URL (empty = local only) |
 
 ### Google Sheets
@@ -792,10 +870,11 @@ See §18.
 
 ### localStorage
 - `silverHyrox_results` — array of saved session objects (nested, see §4).
-- `silverHyrox_settings` — settings (e.g. `soundEnabled`). History can be cleared via `clearHistory()`.
+- `silverHyrox_settings` — settings (`soundEnabled`, `fitMode`). History can be cleared via `clearHistory()`.
+- `silverHyrox_biomech_v1` — array of `{ timestamp, wallBalls, sledPull }` biomechanics summaries (v1.1, UI only; never sent to Google Sheets). "Clear All" in History removes it too.
 
 ### Debug mode
-Enable with `#debug` in the URL or by triple-tapping the "SILVER HYROX" title. Shows live values (positions, displacement, thresholds, state, rep count).
+Enable with `#debug` in the URL or by triple-tapping the "SILVER HYROX" title. Shows live values. Positioning: each check and the pass rate. Wall Balls: state, shoulderRise, armsUp (a/b), noRepCount, Δh, power. Sled Pull: per arm reachNorm, elbow angle (2D/3D), extThreshold, state, L|R counts, partialPulls, velocity.
 
 ### Troubleshooting & limitations
 See §15 (measurement limitations) and §16 (data quality). Common issues: side-on view required; performance depends on device GPU/lighting; single participant only; not a validated clinical tool.
@@ -815,8 +894,8 @@ See §15 (measurement limitations) and §16 (data quality). Common issues: side-
 9. **Visualisations use real variables** (§9).
 10. **References verified** — each APA reference checked against its source; unverifiable candidates removed; Sensors 2024 author list corrected from the publisher record.
 11. **APA 7th edition** formatting with DOIs.
-12–15. **No application source code, rep-counting thresholds, scoring logic, or Google Sheets submission logic was modified.**
-16–17. **Only `SilverHYROX/README.md` was changed;** prior useful documentation (Google Sheets setup, deployment, config, privacy) was preserved and reorganised.
+12–15. *(v1.0 validation.)* **v1.1.0 update:** station detection, camera/overlay code, UI and biomechanics were changed (§5–§6B). `results.js`, the stored-session keys, the 18-field Sheets payload, `STORAGE_KEY`, `SETTINGS_KEY`, `getFitnessProfile()` thresholds and `googleSheetsWebhookUrl` are unchanged.
+16–17. Prior useful documentation (Google Sheets setup, deployment, privacy) was preserved. Sections 4, 7–12 and 18 still describe the unchanged data contract; read "Sit-to-Stand" as Wall Balls and "Seated Row" as Sled Pull there.
 
 ---
 

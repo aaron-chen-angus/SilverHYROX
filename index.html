@@ -2,13 +2,16 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <meta name="description" content="Silver HYROX Home Challenge - A senior fitness challenge using computer vision to count exercise repetitions.">
-    <meta name="theme-color" content="#1a1f3a">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="description" content="Silver HYROX Home Challenge - A senior fitness challenge using computer vision to count Wall Balls and Sled Pull repetitions.">
+    <meta name="theme-color" content="#0a0e1f">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <title>Silver HYROX Home Challenge</title>
-    <link rel="stylesheet" href="styles.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Rajdhani:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="styles.css?v=1.1.0">
 </head>
 <body>
     <div id="app">
@@ -18,15 +21,17 @@
     </div>
 
     <!-- Configuration -->
-    <script src="config.js"></script>
+    <script src="config.js?v=1.1.0"></script>
     <!-- Pose Engine (MediaPipe wrapper) -->
-    <script src="pose-engine.js"></script>
-    <!-- Exercise Stations -->
-    <script src="sit-to-stand.js"></script>
-    <script src="seated-row.js"></script>
+    <script src="pose-engine.js?v=1.1.0"></script>
+    <!-- Biomechanics (UI-only metrics) -->
+    <script src="biomech.js?v=1.1.0"></script>
+    <!-- Exercise Stations (sit-to-stand.js = Wall Balls, seated-row.js = Sled Pull) -->
+    <script src="sit-to-stand.js?v=1.1.0"></script>
+    <script src="seated-row.js?v=1.1.0"></script>
     <!-- Results Management -->
-    <script src="results.js"></script>
+    <script src="results.js?v=1.1.0"></script>
     <!-- Main Application -->
-    <script type="module" src="app.js"></script>
+    <script type="module" src="app.js?v=1.1.0"></script>
 </body>
 </html>
